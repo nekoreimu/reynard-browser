@@ -2,8 +2,7 @@ diff --git a/security/manager/ssl/SSLServerCertVerification.cpp b/security/manag
 index e4f3125..e3464b5 100644
 --- a/security/manager/ssl/SSLServerCertVerification.cpp
 +++ b/security/manager/ssl/SSLServerCertVerification.cpp
-@@ -91,6 +91,9 @@
- 
+@@ -91,5 +91,8 @@
  #include "SSLServerCertVerification.h"
  
 +#ifdef XP_IOS
