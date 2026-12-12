@@ -15,10 +15,13 @@ final class PromptPresenter: PromptPresenting {
     private var colorPickers: [String: ColorPicker] = [:]
     private var dateTimePickers: [String: DateTimePicker] = [:]
     private var filePickers: [String: FilePicker] = [:]
+    private let window: () -> UIWindow?
     
     // MARK: - Lifecycle
     
-    init() {}
+    init(window: @escaping () -> UIWindow?) {
+        self.window = window
+    }
     
     func present(_ request: PromptRequest, for session: GeckoSession) async -> PromptResponse? {
         switch request {
@@ -82,7 +85,7 @@ final class PromptPresenter: PromptPresenting {
     // MARK: - Basic Prompts
     
     private func presentAlert(request: AlertPromptRequest) async {
-        guard let presenter = UIApplication.shared.topViewController() else {
+        guard let presenter = await availablePresenter() else {
             return
         }
         
@@ -101,7 +104,7 @@ final class PromptPresenter: PromptPresenting {
     }
     
     private func presentButton(request: ButtonPromptRequest) async -> PromptResponse? {
-        guard let presenter = UIApplication.shared.topViewController() else {
+        guard let presenter = await availablePresenter() else {
             return nil
         }
         
@@ -142,7 +145,7 @@ final class PromptPresenter: PromptPresenting {
     }
     
     private func presentText(request: TextPromptRequest) async -> PromptResponse? {
-        guard let presenter = UIApplication.shared.topViewController() else {
+        guard let presenter = await availablePresenter() else {
             return nil
         }
         
@@ -168,7 +171,7 @@ final class PromptPresenter: PromptPresenting {
     }
     
     private func presentAuth(request: AuthPromptRequest) async -> PromptResponse? {
-        guard let presenter = UIApplication.shared.topViewController() else {
+        guard let presenter = await availablePresenter() else {
             return nil
         }
         
@@ -220,7 +223,7 @@ final class PromptPresenter: PromptPresenting {
     }
     
     private func presentBeforeUnload(request: BeforeUnloadPromptRequest) async -> PromptResponse? {
-        guard let presenter = UIApplication.shared.topViewController() else {
+        guard let presenter = await availablePresenter() else {
             return nil
         }
         
@@ -246,7 +249,7 @@ final class PromptPresenter: PromptPresenting {
     }
     
     private func presentFolderUpload(request: FolderUploadPromptRequest) async -> PromptResponse? {
-        guard let presenter = UIApplication.shared.topViewController() else {
+        guard let presenter = await availablePresenter() else {
             return nil
         }
         
@@ -372,8 +375,8 @@ final class PromptPresenter: PromptPresenting {
         session: GeckoSession,
         request: SharePromptRequest
     ) async -> PromptResponse? {
-        guard let presenter = UIApplication.shared.topViewController() as? BrowserViewController,
-              let sourceView = session.engineView else {
+        guard let presenter = await availablePresenter() as? BrowserViewController,
+              let anchor = promptAnchor(for: request.anchor, session: session) else {
             return nil
         }
         
@@ -383,14 +386,10 @@ final class PromptPresenter: PromptPresenting {
             url: request.url
         )
         return await withCheckedContinuation { continuation in
-            let sourcePoint = CGPoint(
-                x: sourceView.bounds.midX,
-                y: sourceView.bounds.midY
-            )
             presenter.presentShareSheet(
                 items: [itemSource],
-                sourceView: sourceView,
-                sourceRect: CGRect(origin: sourcePoint, size: .zero)
+                sourceView: anchor.view,
+                sourceRect: anchor.rect
             ) { completed, error in
                 let result: SharePromptResult
                 if error != nil {
@@ -419,13 +418,23 @@ final class PromptPresenter: PromptPresenting {
             return (geckoView, rect)
         }
         
-        var localRect = rect
-        let windowPoint = window.convert(rect.origin, from: nil)
-        localRect.origin = geckoView.convert(windowPoint, from: nil)
-        return (geckoView, localRect)
+        return (geckoView, geckoView.convert(rect, from: window.screen.coordinateSpace))
     }
     
     // MARK: - Helpers
+    
+    private func availablePresenter() async -> UIViewController? {
+        var presenter = UIApplication.shared.topViewController(in: window())
+        while let transitionCoordinator = presenter?.transitionCoordinator {
+            await withCheckedContinuation { continuation in
+                transitionCoordinator.animate(alongsideTransition: nil) { _ in
+                    continuation.resume()
+                }
+            }
+            presenter = UIApplication.shared.topViewController(in: window())
+        }
+        return presenter
+    }
     
     private func buttonTitle(at index: Int, request: ButtonPromptRequest) -> String {
         let label = request.buttonTitles.indices.contains(index) ? request.buttonTitles[index] : ""

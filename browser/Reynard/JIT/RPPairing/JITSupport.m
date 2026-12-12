@@ -146,7 +146,7 @@ BOOL sendDebugCommand(DebugProxyHandle *debugProxy, NSString *commandString, NSS
     debugserver_command_free(command);
     
     if (ffiError) {
-        if (error) *error = MakeError(DebugCommandSendFailed);
+        if (error) *error = MakeFFIError(DebugCommandSendFailed, ffiError);
         
         idevice_error_free(ffiError);
         if (response) idevice_string_free(response);
@@ -166,40 +166,20 @@ static BOOL forwardSignalStop(DebugProxyHandle *debugProxy, NSString *signal, NS
 }
 
 static BOOL writeRegisterValue(DebugProxyHandle *debugProxy, NSString *registerName, uint64_t value, NSString *threadID, NSError **error) {
-    NSString *response = nil;
     NSString *command = [NSString stringWithFormat:@"P%@=%@;thread:%@;", registerName, encodeLittleEndianHex64(value), threadID];
-    
-    if (!sendDebugCommand(debugProxy, command, &response, error)) return NO;
-    if (response.length > 0 && ![response isEqualToString:@"OK"]) {
-        if (error) *error = MakeError(UnexpectedRegisterWriteResponse);
-        return NO;
-    }
-    
-    return YES;
+    return sendDebugCommand(debugProxy, command, NULL, error);
 }
 
-BOOL configureNoAckMode(DebugProxyHandle *debugProxy, NSString **responseOut, NSError **error) {
+NSString *configureNoAckMode(DebugProxyHandle *debugProxy) {
     for (NSUInteger ackCount = 0; ackCount < 2; ackCount++) {
         IdeviceFfiError *ffiError = debug_proxy_send_ack(debugProxy);
-        if (!ffiError) continue;
-        
-        if (error) *error = MakeError(NoAckConfigureFailed);
-        idevice_error_free(ffiError);
-        return NO;
+        if (ffiError) idevice_error_free(ffiError);
     }
     
     NSString *response = nil;
-    if (!sendDebugCommand(debugProxy, @"QStartNoAckMode", &response, error)) return NO;
-    if (response.length > 0 && ![response isEqualToString:@"OK"]) {
-        if (error) *error = MakeError(UnexpectedNoAckResponse);
-        return NO;
-    }
-    
+    sendDebugCommand(debugProxy, @"QStartNoAckMode", &response, NULL);
     debug_proxy_set_ack_mode(debugProxy, 0);
-    if (responseOut) {
-        *responseOut = response;
-    }
-    return YES;
+    return response;
 }
 
 BOOL connectDebugSession(DeviceProvider *provider, DebugSession *session, NSString *targetAddress, NSError **error) {
@@ -209,7 +189,7 @@ BOOL connectDebugSession(DeviceProvider *provider, DebugSession *session, NSStri
     RpPairingFileHandle *rpPairingFile = NULL;
     ffiError = rp_pairing_file_read(resolvedPairingFilePath.fileSystemRepresentation, &rpPairingFile);
     if (ffiError) {
-        if (error) *error = MakeError(PairingFileReadFailed);
+        if (error) *error = MakeFFIError(PairingFileReadFailed, ffiError);
         idevice_error_free(ffiError);
         return NO;
     }
@@ -230,15 +210,16 @@ BOOL connectDebugSession(DeviceProvider *provider, DebugSession *session, NSStri
                                        );
     rp_pairing_file_free(rpPairingFile);
     
-    if (ffiError) {
-        if (error) *error = MakeError(TunnelCreateFailed);
-        idevice_error_free(ffiError);
+    if (ffiError || !session->adapter || !session->handshake) {
+        if (error) *error = MakeFFIError(TunnelCreateFailed, ffiError);
+        if (ffiError) idevice_error_free(ffiError);
+        freeDebugSession(session);
         return NO;
     }
     
     ffiError = remote_server_connect_rsd(session->adapter, session->handshake, &session->remoteServer);
     if (ffiError) {
-        if (error) *error = MakeError(RemoteServerConnectFailed);
+        if (error) *error = MakeFFIError(RemoteServerConnectFailed, ffiError);
         idevice_error_free(ffiError);
         freeDebugSession(session);
         return NO;
@@ -246,7 +227,7 @@ BOOL connectDebugSession(DeviceProvider *provider, DebugSession *session, NSStri
     
     ffiError = debug_proxy_connect_rsd(session->adapter, session->handshake, &session->debugProxy);
     if (ffiError) {
-        if (error) *error = MakeError(DebugProxyConnectFailed);
+        if (error) *error = MakeFFIError(DebugProxyConnectFailed, ffiError);
         idevice_error_free(ffiError);
         freeDebugSession(session);
         return NO;
@@ -256,26 +237,39 @@ BOOL connectDebugSession(DeviceProvider *provider, DebugSession *session, NSStri
 }
 
 static BOOL prepareMemoryRegion(DebugProxyHandle *debugProxy, uint64_t startAddress, uint64_t regionSize, NSError **error) {
-    uint64_t size = regionSize == 0 ? 0x4000 : regionSize;
+    uint64_t endAddress = startAddress + (regionSize == 0 ? 0x4000 : regionSize);
+    uint64_t batchSize = 128 * 0x4000;
     
-    for (uint64_t currentAddress = startAddress; currentAddress < startAddress + size; currentAddress += 0x4000) {
-        NSString *existingByte = nil;
-        NSString *readCommand = [NSString stringWithFormat:@"m%llx,1", currentAddress];
-        if (!sendDebugCommand(debugProxy, readCommand, &existingByte, error)) return NO;
+    for (uint64_t batchAddress = startAddress; batchAddress < endAddress; batchAddress += batchSize) {
+        NSMutableData *packets = [NSMutableData data];
+        NSUInteger packetCount = 0;
         
-        if (!existingByte || existingByte.length < 2) {
-            if (error && !*error)
-                *error = MakeError(MemoryPrepareReadFailed);
+        for (uint64_t currentAddress = batchAddress; currentAddress < MIN(endAddress, batchAddress + batchSize); currentAddress += 0x4000) {
+            NSString *command = [NSString stringWithFormat:@"M%09llx,1:69", currentAddress];
+            uint8_t checksum = 0;
+            for (NSUInteger index = 0; index < command.length; index++) checksum += [command characterAtIndex:index];
+            
+            [packets appendData:[[NSString stringWithFormat:@"$%@#%02x", command, checksum] dataUsingEncoding:NSASCIIStringEncoding]];
+            packetCount++;
+        }
+        
+        IdeviceFfiError *ffiError = debug_proxy_send_raw(debugProxy, packets.bytes, packets.length);
+        if (ffiError) {
+            if (error) *error = MakeFFIError(DebugCommandSendFailed, ffiError);
+            idevice_error_free(ffiError);
             return NO;
         }
         
-        NSString *command = [NSString stringWithFormat:@"M%llx,1:%@", currentAddress, [existingByte substringToIndex:2]];
-        NSString *response = nil;
-        
-        if (!sendDebugCommand(debugProxy, command, &response, error)) return NO;
-        if (response.length > 0 && ![response isEqualToString:@"OK"]) {
-            if (error) *error = MakeError(UnexpectedPrepareRegionResponse);
-            return NO;
+        for (NSUInteger index = 0; index < packetCount; index++) {
+            char *response = NULL;
+            ffiError = debug_proxy_read_response(debugProxy, &response);
+            if (response) idevice_string_free(response);
+            
+            if (ffiError) {
+                if (error) *error = MakeFFIError(DebugCommandSendFailed, ffiError);
+                idevice_error_free(ffiError);
+                return NO;
+            }
         }
     }
     
@@ -328,14 +322,11 @@ void runDebugService(int32_t pid, DebugSession *session) {
             
             NSString *threadID = packetField(stopResponse, @"thread");
             NSString *pcField = packetField(stopResponse, @"20");
-            NSString *x0Field = packetField(stopResponse, @"00");
-            NSString *x1Field = packetField(stopResponse, @"01");
             NSString *x16Field = packetField(stopResponse, @"10");
+            if (!threadID || !pcField || !x16Field) continue;
             
             uint64_t pc = parseLittleEndianHex64(pcField);
-            uint64_t x0 = x0Field ? parseLittleEndianHex64(x0Field) : 0;
-            uint64_t x1 = x1Field ? parseLittleEndianHex64(x1Field) : 0;
-            uint64_t x16 = x16Field ? parseLittleEndianHex64(x16Field) : 0;
+            uint64_t x16 = parseLittleEndianHex64(x16Field);
             
             NSString *instructionResponse = nil;
             NSString *readInstruction = [NSString stringWithFormat:@"m%llx,4", pc];
@@ -351,26 +342,21 @@ void runDebugService(int32_t pid, DebugSession *session) {
             }
             
             uint16_t breakpointImmediate = (instruction >> 5) & 0xffff;
+            if (breakpointImmediate != 0xf00d) continue;
             
-            if (breakpointImmediate == 0xf00d) {
-                if (!x0Field || !x1Field || !x16Field) break;
-                if (x16 != 1) continue;
-                
-                if (x0 == 0 && x1 == 0) {
-                    if (!writeRegisterValue(session->debugProxy, @"20", pc + 4, threadID, &commandError)) break;
-                    continue;
-                }
-                
-                if (x0 == 0) break;
-                
-                if (!prepareMemoryRegion(session->debugProxy, x0, x1, &commandError)) break;
-                if (!writeRegisterValue(session->debugProxy, @"00", x0, threadID, &commandError)) break;
-                
-                // jump over breakpoint
-                if (!writeRegisterValue(session->debugProxy, @"20", pc + 4, threadID, &commandError)) break;
-            } else {
-                continue;
-            }
+            NSString *x0Field = packetField(stopResponse, @"00");
+            NSString *x1Field = packetField(stopResponse, @"01");
+            if (!x0Field || !x1Field) continue;
+            
+            uint64_t x0 = parseLittleEndianHex64(x0Field);
+            uint64_t x1 = parseLittleEndianHex64(x1Field);
+            
+            // jump over breakpoint
+            if (!writeRegisterValue(session->debugProxy, @"20", pc + 4, threadID, &commandError)) break;
+            if (x16 != 1 || x0 == 0) continue;
+            
+            if (!prepareMemoryRegion(session->debugProxy, x0, x1, &commandError)) break;
+            if (!writeRegisterValue(session->debugProxy, @"00", x0, threadID, &commandError)) break;
         }
     }
     
@@ -393,7 +379,7 @@ DeviceProvider *createDeviceProvider(NSString *pairingFilePath, NSString *target
     RpPairingFileHandle *rpPairingFile = NULL;
     IdeviceFfiError *ffiError = rp_pairing_file_read(pairingFilePath.fileSystemRepresentation, &rpPairingFile);
     if (ffiError) {
-        if (error) *error = MakeError(PairingFileReadFailed);
+        if (error) *error = MakeFFIError(PairingFileReadFailed, ffiError);
         idevice_error_free(ffiError);
         return NULL;
     }
@@ -414,16 +400,18 @@ DeviceProvider *createDeviceProvider(NSString *pairingFilePath, NSString *target
     ffiError = tunnel_create_rppairing((const struct sockaddr *)&address, (socklen_t)sizeof(address), "Reynard", rpPairingFile, NULL, NULL, &adapter, &handshake);
     rp_pairing_file_free(rpPairingFile);
     
-    if (ffiError) {
-        if (error) *error = MakeError(TunnelCreateFailed);
-        idevice_error_free(ffiError);
+    if (ffiError || !adapter || !handshake) {
+        if (error) *error = MakeFFIError(TunnelCreateFailed, ffiError);
+        if (ffiError) idevice_error_free(ffiError);
+        if (handshake) rsd_handshake_free(handshake);
+        if (adapter) adapter_free(adapter);
         return NULL;
     }
     
     HeartbeatClientHandle *heartbeatClient = NULL;
     ffiError = heartbeat_connect_rsd(adapter, handshake, &heartbeatClient);
     if (ffiError) {
-        if (error) *error = MakeError(HeartbeatConnectFailed);
+        if (error) *error = MakeFFIError(HeartbeatConnectFailed, ffiError);
         idevice_error_free(ffiError);
         rsd_handshake_free(handshake);
         adapter_free(adapter);
@@ -433,6 +421,7 @@ DeviceProvider *createDeviceProvider(NSString *pairingFilePath, NSString *target
     uint64_t nextInterval = 0;
     ffiError = heartbeat_get_marco(heartbeatClient, 2, &nextInterval);
     if (!ffiError) ffiError = heartbeat_send_polo(heartbeatClient);
+    if (ffiError) idevice_error_free(ffiError);
     
     DeviceProvider *provider = calloc(1, sizeof(*provider));
     if (!provider) {
@@ -487,14 +476,14 @@ static BOOL isLegacyDDIMounted(DeviceProvider *provider, BOOL *mountedOut, NSErr
     size_t deviceCount = 0;
     IdeviceFfiError *ffiError = image_mounter_connect_rsd(provider->adapter, provider->handshake, &mounterClient);
     if (ffiError) {
-        if (error) *error = MakeError(ImageMounterConnectFailed);
+        if (error) *error = MakeFFIError(ImageMounterConnectFailed, ffiError);
         idevice_error_free(ffiError);
         return NO;
     }
     
     ffiError = image_mounter_copy_devices(mounterClient, &devices, &deviceCount);
     if (ffiError) {
-        if (error) *error = MakeError(DDIMountStateQueryFailed);
+        if (error) *error = MakeFFIError(DDIMountStateQueryFailed, ffiError);
         idevice_error_free(ffiError);
         image_mounter_free(mounterClient);
         return NO;
@@ -540,13 +529,13 @@ static BOOL mountPersonalizedDDI(DeviceProvider *provider, NSURL *ddiDirectory, 
     
     IdeviceFfiError *ffiError = lockdownd_connect_rsd(provider->adapter, provider->handshake, &lockdownClient);
     if (ffiError) {
-        if (error) *error = MakeError(LockdowndConnectFailed);
+        if (error) *error = MakeFFIError(LockdowndConnectFailed, ffiError);
         goto cleanup;
     }
     
     ffiError = lockdownd_get_value(lockdownClient, "UniqueChipID", NULL, &chipIDNode);
     if (ffiError) {
-        if (error) *error = MakeError(UniqueChipIDReadFailed);
+        if (error) *error = MakeFFIError(UniqueChipIDReadFailed, ffiError);
         goto cleanup;
     }
     
@@ -558,13 +547,13 @@ static BOOL mountPersonalizedDDI(DeviceProvider *provider, NSURL *ddiDirectory, 
     
     ffiError = image_mounter_connect_rsd(provider->adapter, provider->handshake, &mounterClient);
     if (ffiError) {
-        if (error) *error = MakeError(ImageMounterConnectFailed);
+        if (error) *error = MakeFFIError(ImageMounterConnectFailed, ffiError);
         goto cleanup;
     }
     
     ffiError = image_mounter_mount_personalized_rsd(mounterClient, provider->adapter, provider->handshake, imageData.bytes, imageData.length, trustCacheData.bytes, trustCacheData.length, manifestData.bytes, manifestData.length, NULL, uniqueChipID);
     if (ffiError) {
-        if (error) *error = MakeError(ModernDDIMountFailed);
+        if (error) *error = MakeFFIError(ModernDDIMountFailed, ffiError);
         goto cleanup;
     }
     
@@ -610,7 +599,7 @@ BOOL ensureDDIMounted(DeviceProvider *provider, NSError **error) {
             goto cleanup;
         }
     } else if (!cryptexQuerySucceeded) {
-        if (error) *error = queryError ? MakeError(DDIMountStateQueryFailed) : legacyError;
+        if (error) *error = queryError ? MakeFFIError(DDIMountStateQueryFailed, queryError) : legacyError;
         goto cleanup;
     }
     
@@ -624,7 +613,7 @@ BOOL ensureDDIMounted(DeviceProvider *provider, NSError **error) {
     
     IdeviceFfiError *ffiError = cryptex1_assets_load(ddiDirectory.fileSystemRepresentation, &assets);
     if (ffiError) {
-        if (error) *error = MakeError(DDIFileReadFailed);
+        if (error) *error = MakeFFIError(DDIFileReadFailed, ffiError);
         idevice_error_free(ffiError);
         goto cleanup;
     }
@@ -636,7 +625,7 @@ BOOL ensureDDIMounted(DeviceProvider *provider, NSError **error) {
     
     ffiError = cryptexd_install_ddi(provider->adapter, provider->handshake, assets, NULL);
     if (ffiError) {
-        if (error) *error = MakeError(ModernDDIMountFailed);
+        if (error) *error = MakeFFIError(ModernDDIMountFailed, ffiError);
         idevice_error_free(ffiError);
         goto cleanup;
     }

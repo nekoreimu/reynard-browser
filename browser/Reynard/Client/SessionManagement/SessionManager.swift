@@ -10,23 +10,23 @@ import GeckoView
 import UIKit
 
 final class SessionManager {
+    struct SessionHandoff {
+        let pageBackgroundColor: UIColor?
+        let websiteModeOverrides: [String: Bool]?
+    }
+    
     private let sessionSettings: SessionSettingsManager
-    private let history: NavigationHistory
     private let tabStore: TabManagementStore
     private let permissionStore: SitePermissionStore
     let universalLinkManager = UniversalLinkManager()
     let trackingProtection: TrackingProtectionManager
     
     private var sessionsRequestedActive: [ObjectIdentifier: GeckoSession] = [:]
+    private var formDataPriorityTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var pageBackgroundColors: [ObjectIdentifier: UIColor] = [:]
     private var isApplicationForeground = true
     private(set) var isApplicationActive = true
     private var sessionStateBackgroundTask = UIBackgroundTaskIdentifier.invalid
-    private var externalResponseReferenceCounts: [ObjectIdentifier: Int] = [:]
-    private var deferredExternalResponseCleanups: [ObjectIdentifier: (
-        session: GeckoSession,
-        perform: (SessionManager) -> Void
-    )] = [:]
     
     var isForeground: Bool {
         return isApplicationForeground
@@ -34,13 +34,11 @@ final class SessionManager {
     
     init(
         sessionSettings: SessionSettingsManager = SessionSettingsManager(),
-        history: NavigationHistory = NavigationHistory(),
         tabStore: TabManagementStore = .shared,
         permissionStore: SitePermissionStore = .shared,
         trackingProtection: TrackingProtectionManager = TrackingProtectionManager()
     ) {
         self.sessionSettings = sessionSettings
-        self.history = history
         self.tabStore = tabStore
         self.permissionStore = permissionStore
         self.trackingProtection = trackingProtection
@@ -105,18 +103,77 @@ final class SessionManager {
         guard session.isOpen() else {
             return
         }
+        formDataPriorityTasks.removeValue(forKey: ObjectIdentifier(session))?.cancel()
         sessionsRequestedActive[ObjectIdentifier(session)] = session
         session.setActive(isApplicationForeground)
         session.setFocused(true)
     }
     
     func deactivate(_ session: GeckoSession) {
-        sessionsRequestedActive.removeValue(forKey: ObjectIdentifier(session))
+        let wasActive = sessionsRequestedActive.removeValue(forKey: ObjectIdentifier(session)) != nil
         guard session.isOpen() else {
             return
         }
         session.setFocused(false)
         session.setActive(false)
+        
+        if wasActive {
+            prioritizeIfContainsFormData(session)
+        }
+    }
+    
+    func isActive(_ session: GeckoSession) -> Bool {
+        return sessionsRequestedActive[ObjectIdentifier(session)] != nil
+    }
+    
+    private func prioritizeIfContainsFormData(_ session: GeckoSession) {
+        let identifier = ObjectIdentifier(session)
+        formDataPriorityTasks[identifier]?.cancel()
+        formDataPriorityTasks[identifier] = Task { @MainActor [weak self, weak session] in
+            guard let session,
+                  !Task.isCancelled,
+                  let containsFormData = try? await session.containsFormData(),
+                  !Task.isCancelled else {
+                return
+            }
+            
+            session.setPriorityHint(containsFormData)
+            if containsFormData {
+                try? await Task.sleep(nanoseconds: 180_000_000_000)
+                guard !Task.isCancelled else {
+                    return
+                }
+                session.setPriorityHint(false)
+            }
+            self?.formDataPriorityTasks.removeValue(forKey: identifier)
+        }
+    }
+    
+    func detach(_ session: GeckoSession, forTab tabID: UUID) -> SessionHandoff {
+        let identifier = ObjectIdentifier(session)
+        deactivate(session)
+        trackingProtection.removeSession(session)
+        
+        return SessionHandoff(
+            pageBackgroundColor: pageBackgroundColors.removeValue(forKey: identifier),
+            websiteModeOverrides: sessionSettings.websiteMode.takeWebsiteOverrides(for: tabID)
+        )
+    }
+    
+    func attach(
+        _ session: GeckoSession,
+        asTab tabID: UUID,
+        handoff: SessionHandoff,
+        delegates: SessionDelegates
+    ) {
+        let identifier = ObjectIdentifier(session)
+        pageBackgroundColors[identifier] = handoff.pageBackgroundColor
+        sessionSettings.websiteMode.restoreWebsiteOverrides(handoff.websiteModeOverrides, for: tabID)
+        bindDelegates(to: session, delegates: delegates)
+        
+        Task { @MainActor [weak self] in
+            await self?.trackingProtection.refreshBlockedTrackers(for: session)
+        }
     }
     
     // MARK: - Application Lifecycle
@@ -132,7 +189,6 @@ final class SessionManager {
     }
     
     func applicationWillResignActive() {
-        history.flushPendingWrites()
         isApplicationActive = false
         persistSessionState()
     }
@@ -179,99 +235,23 @@ final class SessionManager {
         sessionStateBackgroundTask = .invalid
     }
     
-    // MARK: - External Responses
-    
-    private func keepSessionActiveForExternalResponse(_ session: GeckoSession) {
-        guard session.isOpen() else {
-            return
-        }
-        sessionsRequestedActive[ObjectIdentifier(session)] = session
-        session.setActive(isApplicationForeground)
-        session.setFocused(false)
-    }
-    
-    func retainExternalResponse(for session: GeckoSession) {
-        let identifier = ObjectIdentifier(session)
-        externalResponseReferenceCounts[identifier, default: 0] += 1
-    }
-    
-    func releaseExternalResponse(for session: GeckoSession) {
-        let identifier = ObjectIdentifier(session)
-        guard let count = externalResponseReferenceCounts[identifier] else {
-            return
-        }
-        
-        if count > 1 {
-            externalResponseReferenceCounts[identifier] = count - 1
-            return
-        }
-        
-        externalResponseReferenceCounts.removeValue(forKey: identifier)
-        guard let cleanup = deferredExternalResponseCleanups.removeValue(forKey: identifier) else {
-            return
-        }
-        
-        scheduleSessionCleanup(for: cleanup.session, cleanup.perform)
-    }
-    
-    func clearExternalResponseRetention(for session: GeckoSession) {
-        let identifier = ObjectIdentifier(session)
-        externalResponseReferenceCounts.removeValue(forKey: identifier)
-        deferredExternalResponseCleanups.removeValue(forKey: identifier)
-    }
-    
     // MARK: - Session Cleanup
     
     func close(_ session: GeckoSession) {
-        scheduleSessionCleanup(for: session) { manager in
-            manager.closeImmediately(session)
-        }
-    }
-    
-    func discard(_ session: GeckoSession, forTab tabID: UUID, keepingHistory: Bool = false) {
-        scheduleSessionCleanup(for: session) { manager in
-            manager.discardImmediately(
-                session,
-                forTab: tabID,
-                keepingHistory: keepingHistory
-            )
-        }
-    }
-    
-    private func scheduleSessionCleanup(
-        for session: GeckoSession,
-        _ perform: @escaping (SessionManager) -> Void
-    ) {
-        let identifier = ObjectIdentifier(session)
-        if externalResponseReferenceCounts[identifier] != nil {
-            if deferredExternalResponseCleanups[identifier] == nil {
-                deferredExternalResponseCleanups[identifier] = (session, perform)
-            }
-            keepSessionActiveForExternalResponse(session)
-            return
-        }
-        
-        perform(self)
-    }
-    
-    private func closeImmediately(_ session: GeckoSession) {
         deactivate(session)
+        formDataPriorityTasks.removeValue(forKey: ObjectIdentifier(session))?.cancel()
         trackingProtection.removeSession(session)
         permissionStore.removePrivateActions(for: session)
         pageBackgroundColors.removeValue(forKey: ObjectIdentifier(session))
         session.close()
     }
     
-    private func discardImmediately(
-        _ session: GeckoSession,
-        forTab tabID: UUID,
-        keepingHistory: Bool
-    ) {
+    func discard(_ session: GeckoSession, forTab tabID: UUID, keepingHistory: Bool = false) {
         sessionSettings.websiteMode.clearWebsiteOverrides(for: tabID)
         if !keepingHistory {
-            history.removeHistory(for: tabID)
+            NavigationHistoryStore.shared.removeThumbnails(for: tabID)
         }
-        closeImmediately(session)
+        close(session)
     }
     
     // MARK: - Page Background Color
@@ -282,17 +262,6 @@ final class SessionManager {
     
     func setPageBackgroundColor(_ color: UIColor, for session: GeckoSession) {
         pageBackgroundColors[ObjectIdentifier(session)] = color
-    }
-    
-    // MARK: - Addon Tab State
-    
-    func setAddonTabActive(_ active: Bool, for session: GeckoSession) {
-        session.setAddonTabActive(active)
-    }
-    
-    func transferAddonTabActivation(from previousSession: GeckoSession, to replacementSession: GeckoSession) {
-        setAddonTabActive(false, for: previousSession)
-        setAddonTabActive(true, for: replacementSession)
     }
     
     // MARK: - Website Settings
@@ -326,90 +295,5 @@ final class SessionManager {
             requestedURL: requestedURL,
             tabID: tabID
         )
-    }
-    
-    // MARK: - Navigation
-    
-    func restoreNavigation(for tabID: UUID) -> NavigationAvailability {
-        return history.restoreState(for: tabID)
-    }
-    
-    func navigationAvailability(
-        for tabID: UUID,
-        sessionState: SessionNavigationAvailability
-    ) -> NavigationAvailability {
-        return history.availability(for: tabID, sessionState: sessionState)
-    }
-    
-    func navigationHistory(for tabID: UUID) -> NavigationHistoryStore.Snapshot {
-        return history.snapshot(for: tabID)
-    }
-    
-    func usesStoredNavigationHistory(for tabID: UUID) -> Bool {
-        return history.usesStoredHistory(for: tabID)
-    }
-    
-    func recordNavigation(
-        to url: String,
-        title: String,
-        for tabID: UUID,
-        sessionState: SessionNavigationAvailability
-    ) -> NavigationAvailability {
-        return history.record(to: url, title: title, for: tabID, sessionState: sessionState)
-    }
-    
-    func goBack(
-        for tabID: UUID,
-        sessionState: SessionNavigationAvailability
-    ) -> NavigationTransition? {
-        return history.goBack(for: tabID, sessionState: sessionState)
-    }
-    
-    func goBack(
-        to index: Int,
-        for tabID: UUID,
-        sessionState: SessionNavigationAvailability
-    ) -> NavigationTransition? {
-        return history.goBack(to: index, for: tabID, sessionState: sessionState)
-    }
-    
-    func goForward(
-        for tabID: UUID,
-        sessionState: SessionNavigationAvailability
-    ) -> NavigationTransition? {
-        return history.goForward(for: tabID, sessionState: sessionState)
-    }
-    
-    func goForward(
-        to index: Int,
-        for tabID: UUID,
-        sessionState: SessionNavigationAvailability
-    ) -> NavigationTransition? {
-        return history.goForward(to: index, for: tabID, sessionState: sessionState)
-    }
-    
-    func useStoredNavigationHistory(for tabID: UUID) -> NavigationAvailability {
-        return history.useStoredHistory(for: tabID)
-    }
-    
-    func updateCurrentHistoryTitle(_ title: String, for tabID: UUID, matching url: String) {
-        history.updateCurrentHistoryTitle(title, for: tabID, matching: url)
-    }
-    
-    func updateCurrentHistoryThumbnail(
-        _ image: UIImage?,
-        for tabID: UUID,
-        matching url: String,
-        completion: @escaping () -> Void
-    ) {
-        history.updateCurrentHistoryThumbnail(image, for: tabID, matching: url, completion: completion)
-    }
-    
-    func navigationPreviewImages(for tabID: UUID) -> NavigationPreviewImages {
-        return history.previewImages(for: tabID)
-    }
-    
-    func invalidateNavigationThumbnails() {
-        history.invalidateThumbnails()
     }
 }

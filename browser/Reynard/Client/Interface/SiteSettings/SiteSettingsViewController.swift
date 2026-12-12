@@ -27,6 +27,7 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
         case camera
         case microphone
         case location
+        case notification
         case persistentStorage
         case crossOriginStorageAccess
         case localDeviceAccess
@@ -50,6 +51,8 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
                 return NSLocalizedString("Local Network Devices", comment: "")
             case .autoplay:
                 return NSLocalizedString("Autoplay", comment: "")
+            case .notification:
+                return NSLocalizedString("Notifications", comment: "")
             }
         }
         
@@ -71,6 +74,8 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
                 return .localNetworkAccess
             case .autoplay:
                 return .autoplay
+            case .notification:
+                return .notification
             }
         }
     }
@@ -85,6 +90,7 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
         .camera,
         .microphone,
         .location,
+        .notification,
     ]
     private let host: String
     private let origin: String
@@ -654,6 +660,7 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
         AlertPresenter.show(
             title: nil,
             message: NSLocalizedString("This will reset settings for this website. This action cannot be undone.", comment: ""),
+            in: view.window,
             buttons: [
                 AlertPresenter.Button(title: NSLocalizedString("Reset", comment: "Destructive button"), style: .destructive) { [weak self] in
                     self?.performResetWebsiteSettings()
@@ -670,6 +677,7 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
                 format: NSLocalizedString("Removing cookies and website data for %@ may require you to sign in again.", comment: "Website host"),
                 host
             ),
+            in: view.window,
             buttons: [
                 AlertPresenter.Button(title: NSLocalizedString("Clear", comment: "Destructive button"), style: .destructive) { [weak self] in
                     self?.clearWebsiteData()
@@ -680,6 +688,8 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
     }
     
     private func clearWebsiteData() {
+        let window = view.window
+        
         Task { [weak self] in
             guard let self else {
                 return
@@ -687,7 +697,7 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
             
             do {
                 try await GeckoStorageController.clearData(
-                    forHost: host,
+                    forSite: host,
                     flags: GeckoStorageClearFlags.cookies
                     | GeckoStorageClearFlags.authSessions
                     | GeckoStorageClearFlags.domStorages
@@ -698,7 +708,8 @@ final class SiteSettingsViewController: UITableViewController, UINavigationContr
             } catch {
                 AlertPresenter.show(
                     title: NSLocalizedString("Couldn’t Clear Cookies and Website Data", comment: ""),
-                    message: "\(error)"
+                    message: "\(error)",
+                    in: window
                 )
             }
         }

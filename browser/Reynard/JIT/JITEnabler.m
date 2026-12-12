@@ -135,7 +135,7 @@
         ProcessControlHandle *processControl = NULL;
         ffiError = process_control_new(session.remoteServer, &processControl);
         if (ffiError) {
-            if (error) *error = MakeError(ProcessControlCreateFailed);
+            if (error) *error = MakeFFIError(ProcessControlCreateFailed, ffiError);
             idevice_error_free(ffiError);
             freeDebugSession(&session);
             return NO;
@@ -148,16 +148,10 @@
             idevice_error_free(ffiError);
         }
         
-        NSError *commandError = nil;
-        NSString *noAckResponse = nil;
-        if (!configureNoAckMode(session.debugProxy, &noAckResponse, &commandError)) {
-            if (error) *error = commandError ?: MakeError(NoAckConfigureFailed);
-            freeDebugSession(&session);
-            return NO;
-        }
-        
+        NSString *noAckResponse = configureNoAckMode(session.debugProxy);
         logger([NSString stringWithFormat:@"QStartNoAckMode result for pid %d: %@", pid, noAckResponse ?: @"<no response>"]);
         
+        NSError *commandError = nil;
         NSString *attachCommand = [NSString stringWithFormat:@"vAttach;%X", pid];
         NSString *attachResponse = nil;
         if (!sendDebugCommand(session.debugProxy, attachCommand, &attachResponse, &commandError)) {

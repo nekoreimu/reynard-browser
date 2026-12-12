@@ -1,9 +1,9 @@
 diff --git a/ipc/glue/NSExtensionUtils.mm b/ipc/glue/NSExtensionUtils.mm
 new file mode 100644
-index 000000000000..518377a5f5dd
+index 000000000000..5e5f93bf9aa8
 --- /dev/null
 +++ b/ipc/glue/NSExtensionUtils.mm
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,380 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -13,6 +13,7 @@ index 000000000000..518377a5f5dd
 +
 +#include "NSExtensionUtils.h"
 +#include "LaunchError.h"
++#include "NSExtensionProcessPriority.h"
 +
 +#import <Foundation/Foundation.h>
 +#include <memory>
@@ -30,6 +31,7 @@ index 000000000000..518377a5f5dd
 +    beginExtensionRequestWithInputItems:(NSArray<NSExtensionItem*>*)items
 +                                  error:(NSError* _Nullable*)error;
 +- (void)cancelExtensionRequestWithIdentifier:(NSUUID*)requestIdentifier;
++- (void)_dropAssertion;
 +- (void)setRequestInterruptionBlock:
 +    (void (^_Nonnull)(NSUUID* requestIdentifier))block;
 +@end
@@ -64,6 +66,17 @@ index 000000000000..518377a5f5dd
 +  if (self.pingHandler) {
 +    self.pingHandler();
 +  }
++}
++
++@end
++
++@interface ExtensionHostContext : NSExtensionContext
++@end
++
++@implementation ExtensionHostContext
++
+++ (BOOL)_shouldSendHostApplicationStateNotifications {
++  return NO;
 +}
 +
 +@end
@@ -121,8 +134,8 @@ index 000000000000..518377a5f5dd
 +  bool mInvalidated;
 +}
 +
-+- (void)startWithCompletion:
-+    (void (^_Nonnull)(NSError* _Nullable error))aCompletion;
++- (void)startAsContent:(bool)aIsContent
++        withCompletion:(void (^_Nonnull)(NSError* _Nullable error))aCompletion;
 +- (xpc_connection_t _Nullable)copyLibXPCConnection;
 +- (void)invalidate;
 +
@@ -130,8 +143,8 @@ index 000000000000..518377a5f5dd
 +
 +@implementation ExtensionProcess
 +
-+- (void)startWithCompletion:
-+    (void (^_Nonnull)(NSError* _Nullable error))aCompletion {
++- (void)startAsContent:(bool)aIsContent
++        withCompletion:(void (^_Nonnull)(NSError* _Nullable error))aCompletion {
 +  void (^completion)(NSError* _Nullable) = [aCompletion copy];
 +
 +  dispatch_async(ExtensionLaunchQueue(), ^{
@@ -186,6 +199,19 @@ index 000000000000..518377a5f5dd
 +        completeOnce(ExtensionLaunchError(
 +            @"Failed to get libxpc connection from NSXPCConnection"));
 +        return;
++      }
++
++      mozilla::ipc::NSExtensionProcessPriority::Register(
++          connection.processIdentifier, aIsContent);
++
++      // NSExtension holds a com.apple.extension.session assertion on the
++      // child for the whole request. RunningBoard gives it the
++      // UserInteractiveNonFocal CPU role and jetsam band 100, and it stops the
++      // child from being suspended, whatever our own assertions ask for. We
++      // drop it so only our assertions decide the child's priority. Register
++      // must run first so the child always holds one of ours.
++      if (__builtin_available(iOS 15.0, *)) {
++        [process->mExtension _dropAssertion];
 +      }
 +    }];
 +
@@ -249,6 +275,8 @@ index 000000000000..518377a5f5dd
 +  }
 +
 +  if (mConnection) {
++    mozilla::ipc::NSExtensionProcessPriority::Unregister(
++        mConnection.processIdentifier);
 +    [mConnection invalidate];
 +    [mConnection release];
 +    mConnection = nil;
@@ -293,10 +321,8 @@ index 000000000000..518377a5f5dd
 +
 +namespace mozilla::ipc {
 +
-+void BEProcessCapabilityGrantDeleter::operator()(void* _Nullable aGrant) const {
-+}
-+
 +void NSExtensionProcess::StartProcess(
++    bool aIsContent,
 +    const std::function<void(Result<NSExtensionProcess, LaunchError>&&)>&
 +        aCompletion) {
 +  auto ownedCompletion = std::make_shared<
@@ -305,15 +331,17 @@ index 000000000000..518377a5f5dd
 +
 +  ExtensionProcess* process = [[ExtensionProcess alloc] init];
 +
-+  [process startWithCompletion:^(NSError* error) {
-+    if (error) {
-+      [process release];
-+      (*ownedCompletion)(Err(LaunchError("NSExtensionProcess::StartProcess")));
-+      return;
-+    }
++  [process startAsContent:aIsContent
++           withCompletion:^(NSError* error) {
++             if (error) {
++               [process release];
++               (*ownedCompletion)(
++                   Err(LaunchError("NSExtensionProcess::StartProcess")));
++               return;
++             }
 +
-+    (*ownedCompletion)(NSExtensionProcess(process));
-+  }];
++             (*ownedCompletion)(NSExtensionProcess(process));
++           }];
 +}
 +
 +DarwinObjectPtr<xpc_connection_t> NSExtensionProcess::MakeLibXPCConnection() {
@@ -323,10 +351,6 @@ index 000000000000..518377a5f5dd
 +
 +void NSExtensionProcess::Invalidate() {
 +  [static_cast<ExtensionProcess*>(mProcessObject) invalidate];
-+}
-+
-+UniqueBEProcessCapabilityGrant NSExtensionProcess::GrantForegroundCapability() {
-+  return UniqueBEProcessCapabilityGrant(nil);
 +}
 +
 +NSExtensionProcess::NSExtensionProcess(const NSExtensionProcess& aOther)

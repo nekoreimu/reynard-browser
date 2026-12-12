@@ -1,8 +1,8 @@
 diff --git a/gfx/layers/ipc/ImageBridgeParent.cpp b/gfx/layers/ipc/ImageBridgeParent.cpp
-index c785017ce651..ac64d39a8c77 100644
+index c562f58115c3..75c6a2999639 100644
 --- a/gfx/layers/ipc/ImageBridgeParent.cpp
 +++ b/gfx/layers/ipc/ImageBridgeParent.cpp
-@@ -327,7 +327,7 @@ already_AddRefed<PTextureParent> ImageBridgeParent::AllocPTextureParent(
+@@ -331,7 +331,7 @@ already_AddRefed<PTextureParent> ImageBridgeParent::AllocPTextureParent(
  #ifdef MOZ_WIDGET_ANDROID
      case SurfaceDescriptor::TSurfaceTextureDescriptor:
        break;

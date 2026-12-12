@@ -121,6 +121,7 @@ final class BrowserPreferences {
             key("SitePermissionSettings", "defaultCameraPermission"): SitePermissionAction.askToAllow.rawValue,
             key("SitePermissionSettings", "defaultMicrophonePermission"): SitePermissionAction.askToAllow.rawValue,
             key("SitePermissionSettings", "defaultLocationPermission"): SitePermissionAction.askToAllow.rawValue,
+            key("SitePermissionSettings", "defaultNotificationPermission"): SitePermissionAction.askToAllow.rawValue,
             key("SitePermissionSettings", "defaultPersistentStoragePermission"): SitePermissionAction.askToAllow.rawValue,
             key("SitePermissionSettings", "defaultCrossOriginStorageAccessPermission"): SitePermissionAction.askToAllow.rawValue,
             key("SitePermissionSettings", "defaultLocalDeviceAccessPermission"): SitePermissionAction.askToAllow.rawValue,
@@ -829,6 +830,20 @@ final class BrowserPreferences {
             }
         }
         
+        static var defaultNotificationPermission: SitePermissionAction {
+            get {
+                let rawValue = prefs.string(forSetting: "SitePermissionSettings", key: "defaultNotificationPermission")
+                guard let rawValue,
+                      let action = SitePermissionAction(rawValue: rawValue) else {
+                    return .askToAllow
+                }
+                return action
+            }
+            set {
+                prefs.set(newValue.rawValue, forSetting: "SitePermissionSettings", key: "defaultNotificationPermission")
+            }
+        }
+        
         static var defaultPersistentStoragePermission: SitePermissionAction {
             get {
                 let rawValue = prefs.string(forSetting: "SitePermissionSettings", key: "defaultPersistentStoragePermission")
@@ -1072,6 +1087,34 @@ final class BrowserPreferences {
             set {
                 prefs.set(newValue, forSetting: "AppearanceSettings", key: "swipeAddressBarUpEnabled")
                 NotificationCenter.default.post(name: .appearanceGestureSettingsDidChange, object: nil)
+            }
+        }
+        
+        static var bottomToolbarItems: [ToolbarItem] {
+            get {
+                guard let data = prefs.data(forSetting: "AppearanceSettings", key: "bottomToolbarItems"),
+                      let items = try? JSONDecoder().decode([ToolbarItem].self, from: data) else {
+                    return ToolbarPlacement.bottomToolbar.defaultItems
+                }
+                return items
+            }
+            set {
+                prefs.set(try? JSONEncoder().encode(newValue), forSetting: "AppearanceSettings", key: "bottomToolbarItems")
+                NotificationCenter.default.post(name: .toolbarItemsDidChange, object: nil)
+            }
+        }
+        
+        static var topToolbarItems: [ToolbarItem] {
+            get {
+                guard let data = prefs.data(forSetting: "AppearanceSettings", key: "topToolbarItems"),
+                      let items = try? JSONDecoder().decode([ToolbarItem].self, from: data) else {
+                    return ToolbarPlacement.topToolbar.defaultItems
+                }
+                return items
+            }
+            set {
+                prefs.set(try? JSONEncoder().encode(newValue), forSetting: "AppearanceSettings", key: "topToolbarItems")
+                NotificationCenter.default.post(name: .toolbarItemsDidChange, object: nil)
             }
         }
         

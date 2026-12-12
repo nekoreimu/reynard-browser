@@ -1,5 +1,5 @@
 diff --git a/layout/base/nsPresContext.h b/layout/base/nsPresContext.h
-index 573a419c4ab3..2f286fdd1d7e 100644
+index 8bd597c5c238..ea66e26f68e2 100644
 --- a/layout/base/nsPresContext.h
 +++ b/layout/base/nsPresContext.h
 @@ -394,10 +394,12 @@ class nsPresContext : public nsISupports,
@@ -49,7 +49,7 @@ index 573a419c4ab3..2f286fdd1d7e 100644
  
    /**
     * Returns the state of the dynamic toolbar.
-@@ -1270,6 +1271,8 @@ class nsPresContext : public nsISupports,
+@@ -1285,6 +1286,8 @@ class nsPresContext : public nsISupports,
    nsSize mSizeForViewportUnits;
    // The maximum height of the dynamic toolbar on mobile.
    mozilla::ScreenIntCoord mDynamicToolbarMaxHeight;

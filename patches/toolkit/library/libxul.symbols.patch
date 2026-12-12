@@ -1,12 +1,18 @@
 diff --git a/toolkit/library/libxul.symbols b/toolkit/library/libxul.symbols
-index e63e3e74426b..e88663e8a070 100644
+index e63e3e74426b..98795d8182b8 100644
 --- a/toolkit/library/libxul.symbols
 +++ b/toolkit/library/libxul.symbols
-@@ -3,6 +3,7 @@ uprofiler_get
+@@ -3,7 +3,13 @@ uprofiler_get
  #ifdef XP_IOS
  MainProcessInit
  ChildProcessInit
 +ReportJITStatusForChild
++KillContentProcesses
  GeckoViewOpenWindow
++GeckoViewFetch
++GeckoViewResolve
++GeckoViewSpeculativeConnect
++GeckoViewNotifyAlertListener
  #endif
  #ifdef ANDROID
+ *ffi*

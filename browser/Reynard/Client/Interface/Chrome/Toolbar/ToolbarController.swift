@@ -23,6 +23,7 @@ final class ToolbarController {
     
     private enum UX {
         static let toolbarScrollFactor: CGFloat = 0.8
+        static let scrollThreshold: CGFloat = 50
         static let maximumTransitionSpeed: CGFloat = 600
         static let manualCollapseSpeedMultiplier: CGFloat = 2
         static let maxTextCenterDuration: TimeInterval = 0.2
@@ -41,6 +42,7 @@ final class ToolbarController {
     private var maxToolbarOffset: CGFloat = 0
     private var maxTopToolbarOffset: CGFloat = 0
     private var scrollPosition: CGFloat = 0
+    private var scrollDistance: CGFloat = 0
     private var snapOrigin: CGFloat = 0
     private var targetOffset: CGFloat = 0
     private var snapStartTime: CFTimeInterval?
@@ -192,7 +194,10 @@ final class ToolbarController {
     // MARK: - Locking
     
     func lock(for reason: LockReason) {
-        guard lockReasons.insert(reason).inserted else { return }
+        guard lockReasons.insert(reason).inserted,
+              reason != .inputRelocation else {
+            return
+        }
         reset(
             preserveManualCollapse: reason == .pageNavigation || reason == .historyNavigation
         )
@@ -200,6 +205,10 @@ final class ToolbarController {
     
     func unlock(for reason: LockReason) {
         lockReasons.remove(reason)
+    }
+    
+    func isLocked(for reason: LockReason) -> Bool {
+        return lockReasons.contains(reason)
     }
     
     // MARK: - Scroll Handling
@@ -210,6 +219,14 @@ final class ToolbarController {
               maxToolbarOffset > 0,
               !isCollapsedUntilReset,
               lockReasons.subtracting([.pageNavigation]).isEmpty else {
+            return
+        }
+        
+        if delta * scrollDistance < 0 {
+            scrollDistance = 0
+        }
+        scrollDistance += delta
+        guard abs(scrollDistance) > UX.scrollThreshold else {
             return
         }
         
@@ -241,6 +258,7 @@ final class ToolbarController {
     
     private func beginSnap(to destination: CGFloat? = nil) {
         pendingSnap = nil
+        scrollDistance = 0
         snapOrigin = transitionOffset
         let shouldExpand = scrollPosition < maxTopToolbarOffset || targetOffset < maxTransitionOffset / 2
         targetOffset = destination ?? (shouldExpand ? 0 : maxTransitionOffset)

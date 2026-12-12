@@ -114,14 +114,13 @@ enum LibrarySharedUtils {
         
         let openTab = {
             browserViewController.loadViewIfNeeded()
-            guard browserViewController.tabManager.createRegularTab(
+            browserViewController.tabManager.createTab(
                 selecting: true,
                 target: .end,
+                mode: .regular,
                 url: trimmedURLString,
                 loadImmediately: true
-            ) != nil else {
-                return
-            }
+            )
             browserViewController.refreshAddressBar()
         }
         
@@ -131,6 +130,21 @@ enum LibrarySharedUtils {
         } else {
             openTab()
         }
+    }
+    
+    static func revealInFiles(_ fileURL: URL) {
+        var filePath = fileURL.path
+        
+        if filePath.hasPrefix("/var/") {
+            filePath = "/private" + filePath
+        }
+        
+        let encodedPath = filePath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        guard let filesURL = URL(string: "shareddocuments://\(encodedPath)") else {
+            return
+        }
+        
+        UIApplication.shared.open(filesURL, options: [:], completionHandler: nil)
     }
     
     static func resolvedBrowserViewController(from viewController: UIViewController) -> BrowserViewController? {
@@ -152,7 +166,7 @@ enum LibrarySharedUtils {
         }
         
         if let browserViewController = controller as? BrowserViewController {
-            return resolvedHostedBrowserViewController(from: browserViewController)
+            return browserViewController.contentBrowserViewController
         }
         
         if let navigationController = controller as? UINavigationController {
@@ -170,15 +184,6 @@ enum LibrarySharedUtils {
         }
         
         return controller.children.compactMap { resolvedBrowserViewController(in: $0) }.first
-    }
-    
-    private static func resolvedHostedBrowserViewController(from browserViewController: BrowserViewController) -> BrowserViewController {
-        guard let sidebarViewController = browserViewController.children.compactMap({ $0 as? SidebarViewController }).first,
-              let contentBrowserViewController = sidebarViewController.contentBrowser.sidebarContentViewController as? BrowserViewController else {
-            return browserViewController
-        }
-        
-        return contentBrowserViewController
     }
 }
 

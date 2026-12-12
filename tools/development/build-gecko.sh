@@ -11,6 +11,7 @@ USE_SCCACHE=false
 AUTO_CLOBBER=false
 DISABLE_JEMALLOC=false
 DISABLE_LTO=false
+SCCACHE_BIN=""
 
 for arg in "$@"; do
 	case "$arg" in
@@ -52,22 +53,26 @@ fi
 	echo "ac_add_options --enable-optimize"
 	echo "ac_add_options --enable-release"
 	echo "ac_add_options --enable-rust-simd"
-	echo "ac_add_options --enable-lto"
+	if [ "$DISABLE_LTO" = true ]; then
+		echo "ac_add_options --disable-lto"
+	else
+		echo "ac_add_options --enable-lto"
+	fi
 	echo "ac_add_options --disable-debug"
 	echo "ac_add_options --disable-tests"
 	echo "ac_add_options --enable-bootstrap"
+
 	if [ "$USE_SCCACHE" = true ]; then
-		echo "mk_add_options 'export RUSTC_WRAPPER=$SCCACHE_BIN'"
 		echo "ac_add_options --with-ccache=$SCCACHE_BIN"
+		echo "mk_add_options 'export RUSTC_WRAPPER=$SCCACHE_BIN'"
 	fi
-	if [ "$DISABLE_JEMALLOC" = true ]; then
-		echo "ac_add_options --disable-jemalloc"
-	fi
-	if [ "$DISABLE_LTO" = true ]; then
-		echo "ac_add_options --disable-lto"
-	fi
+
 	if [ "$AUTO_CLOBBER" = true ]; then
 		echo "mk_add_options AUTOCLOBBER=1"
+	fi
+
+	if [ "$DISABLE_JEMALLOC" = true ]; then
+		echo "ac_add_options --disable-jemalloc"
 	fi
 } > "$FIREFOX_DIR/.mozconfig"
 

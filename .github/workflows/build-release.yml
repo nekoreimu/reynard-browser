@@ -1,8 +1,16 @@
 name: Build Release
 
 on:
+  push:
+    tags:
+      - '*'
   workflow_dispatch:
     inputs:
+      tag:
+        description: Optional existing tag; leave empty to build the current branch commit
+        required: false
+        default: ''
+        type: string
       variant:
         description: IPA variant to build
         type: choice
@@ -19,18 +27,65 @@ on:
         default: false
         type: boolean
 
-run-name: "Build Release (${{ inputs.variant || 'all' }})"
-
 permissions:
   contents: read
 
 jobs:
+  resolve-tag:
+    name: Resolve release tag
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - name: Record release commit
+        id: revision
+        run: |
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
   build:
+    name: Build release packages
+    needs: resolve-tag
+    if: >-
+      ${{ !cancelled() && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && (inputs.tag == '' || needs.resolve-tag.result == 'success'))
+      ) }}
     uses: ./.github/workflows/build.yml
     with:
-      checkout_ref: ${{ github.sha }}
-      nightly: false
-      build_normal_ipa: ${{ inputs.variant == 'all' || inputs.variant == 'normal' }}
-      build_trollstore_tipa: ${{ inputs.variant == 'all' || inputs.variant == 'trollstore' }}
-      build_jailbroken_ipa: ${{ inputs.variant == 'all' || inputs.variant == 'jailbroken' }}
+      checkout_ref: ${{ github.event_name == 'push' && github.sha || (inputs.tag != '' && needs.resolve-tag.outputs.commit) || github.sha }}
+      build_normal_ipa: ${{ github.event_name == 'push' || inputs.variant == 'all' || inputs.variant == 'normal' }}
+      build_trollstore_tipa: ${{ github.event_name == 'push' || inputs.variant == 'all' || inputs.variant == 'trollstore' }}
+      build_jailbroken_ipa: ${{ github.event_name == 'push' || inputs.variant == 'all' || inputs.variant == 'jailbroken' }}
       disable_lto: ${{ inputs.disable_lto }}
+
+  release:
+    name: Prepare draft release
+    needs: build
+    if: ${{ github.repository_owner == 'minh-ton' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: Reynard*
+          merge-multiple: true
+
+      - name: Attach packages to draft release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          token: ${{ secrets.RELEASE_TOKEN }}
+          draft: true
+          fail_on_unmatched_files: true
+          files: dist/Reynard*

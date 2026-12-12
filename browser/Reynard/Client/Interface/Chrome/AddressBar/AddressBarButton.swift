@@ -11,11 +11,21 @@ final class AddressBarButton: UIButton {
     private enum UX {
         static let addressBarButtonTouchTargetScale: CGFloat = 2
         static let addressBarButtonSymbolPointSize: CGFloat = 14
+        static let addressBarButtonPointerHighlightDiameter: CGFloat = 34
     }
     
     var horizontalTouchTargetExpansion: CGFloat?
+    var presentsMenuOnTouchUp = false {
+        didSet {
+            if #available(iOS 14.0, *) {
+                showsMenuAsPrimaryAction = !presentsMenuOnTouchUp
+                addTarget(self, action: #selector(handleTouchUpMenuTap), for: .touchUpInside)
+            }
+        }
+    }
     
     private var isMenuVisible = false
+    private var isMenuRequestedByTap = false
     
     private var pendingMenuAfterDismissal: UIMenu?
     private var pendingMenuDismissalHandlers: [() -> Void] = []
@@ -43,15 +53,30 @@ final class AddressBarButton: UIButton {
             UIImage.SymbolConfiguration(pointSize: UX.addressBarButtonSymbolPointSize, weight: .regular),
             forImageIn: .normal
         )
+        if #available(iOS 13.4, *) {
+            pointerStyleProvider = { button, _, _ in
+                let diameter = UX.addressBarButtonPointerHighlightDiameter
+                let frame = CGRect(
+                    x: button.center.x - diameter / 2,
+                    y: button.center.y - diameter / 2,
+                    width: diameter,
+                    height: diameter
+                )
+                return UIPointerStyle(
+                    effect: .highlight(UITargetedPreview(view: button)),
+                    shape: .roundedRect(frame, radius: diameter / 2)
+                )
+            }
+        }
         if #unavailable(iOS 14.0) {
             let delegate = LegacyContextMenuDelegate(owner: self)
             addInteraction(UIContextMenuInteraction(delegate: delegate))
             legacyMenuDelegate = delegate
-            addTarget(self, action: #selector(handleLegacyPrimaryTap), for: .touchUpInside)
+            addTarget(self, action: #selector(handleTouchUpMenuTap), for: .touchUpInside)
         }
     }
     
-    @objc private func handleLegacyPrimaryTap() {
+    @objc private func handleTouchUpMenuTap() {
         guard let interaction = interactions.compactMap({ $0 as? UIContextMenuInteraction }).first else {
             return
         }
@@ -60,6 +85,7 @@ final class AddressBarButton: UIButton {
             return
         }
         let center = NSValue(cgPoint: CGPoint(x: bounds.midX, y: bounds.midY))
+        isMenuRequestedByTap = true
         _ = interaction.perform(selector, with: center)
     }
     
@@ -97,6 +123,18 @@ final class AddressBarButton: UIButton {
     }
     
     // MARK: - Context Menu Lifecycle
+    
+    @available(iOS 14.0, *)
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard shouldProvideMenu() else {
+            return nil
+        }
+        
+        return super.contextMenuInteraction(interaction, configurationForMenuAtLocation: location)
+    }
     
     @available(iOS 14.0, *)
     override func contextMenuInteraction(
@@ -148,6 +186,11 @@ final class AddressBarButton: UIButton {
             completion(self?.menuProvider?()?.children ?? [])
         }
         return UIMenu(children: [deferredElement])
+    }
+    
+    fileprivate func shouldProvideMenu() -> Bool {
+        defer { isMenuRequestedByTap = false }
+        return !presentsMenuOnTouchUp || isMenuRequestedByTap
     }
     
     fileprivate func legacyContextMenuWillDisplay() {
@@ -205,7 +248,8 @@ private final class LegacyContextMenuDelegate: NSObject, UIContextMenuInteractio
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let menu = menuProvider?() ?? menu else {
+        guard owner?.shouldProvideMenu() == true,
+              let menu = menuProvider?() ?? menu else {
             return nil
         }
         
