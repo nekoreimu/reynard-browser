@@ -69,7 +69,10 @@ jobs:
   release:
     name: Prepare draft release
     needs: build
-    if: ${{ github.repository_owner == 'minh-ton' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && github.repository_owner == 'minh-ton' && (
+        github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+      ) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
