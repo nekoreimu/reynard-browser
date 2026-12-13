@@ -56,6 +56,9 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Test Gecko checkpoint supervisor
+        run: python3 -m unittest discover -s .github/workflows/scripts -p 'test_build_gecko.py' -v
+
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:

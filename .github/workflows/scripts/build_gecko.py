@@ -20,19 +20,46 @@ def build_command():
         command.append("--disable-lto")
     return command
 
+def process_group_running(pgid):
+    # Darwin may return EPERM for killpg(pgid, 0) after the group exits.
+    # Inspect members instead, ignoring zombies that cannot write build files.
+    processes = subprocess.check_output(["ps", "-axo", "pgid=,stat="], text=True)
+    for line in processes.splitlines():
+        group, state = line.split()
+        if int(group) == pgid and not state.startswith("Z"):
+            return True
+    return False
+
+
 def stop(build):
-    os.killpg(build.pid, signal.SIGTERM)
+    try:
+        os.killpg(build.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        build.poll()
+        return
+    except PermissionError:
+        if process_group_running(build.pid):
+            raise
+        build.poll()
+        return
 
     deadline = time.monotonic() + SHUTDOWN_GRACE
     while time.monotonic() < deadline:
         build.poll()
-        try:
-            os.killpg(build.pid, 0)
-        except ProcessLookupError:
+        if not process_group_running(build.pid):
             return
         time.sleep(1)
 
-    os.killpg(build.pid, signal.SIGKILL)
+    try:
+        os.killpg(build.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        build.poll()
+        return
+    except PermissionError:
+        if process_group_running(build.pid):
+            raise
+        build.poll()
+        return
     sys.exit("Gecko build did not stop in time to save a checkpoint.")
 
 def main():
