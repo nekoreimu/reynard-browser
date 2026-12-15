@@ -7,6 +7,8 @@
 
 #import <UIKit/UIKit.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef struct {
     UIRectEdge attachment;
     UIRectEdge alignment;
@@ -16,12 +18,12 @@ typedef struct {
 } ContextMenuAnchor;
 
 @interface _UIContextMenuStyle : NSObject
-+ (nonnull instancetype)defaultStyle;
++ (instancetype)defaultStyle;
 @property(nonatomic) ContextMenuAnchor _preferredAnchor;
 @end
 
 @interface UIMenuElement (ReaderSettings)
-@property(nonatomic, copy) NSAttributedString *attributedTitle;
+@property(nonatomic, copy, nullable) NSAttributedString *attributedTitle;
 @end
 
 API_AVAILABLE(ios(15.0))
@@ -38,7 +40,7 @@ API_AVAILABLE(ios(15.0))
 
 @protocol _UIScrollToTopView <NSObject>
 - (BOOL)isScrollEnabled;
-- (void)_scrollToTopFromTouchAtScreenLocation:(CGPoint)location resultHandler:(void (^)(BOOL success))resultHandler;
+- (void)_scrollToTopFromTouchAtScreenLocation:(CGPoint)location resultHandler:(nullable void (^)(BOOL success))resultHandler;
 @end
 
 @interface UIWindow (TabOverview)
@@ -55,23 +57,68 @@ API_AVAILABLE(ios(15.0))
                                 damping:(CGFloat)damping
                         initialVelocity:(CGFloat)initialVelocity
                              animations:(void (^)(void))animations
-                             completion:(void (^)(BOOL finished))completion;
+                             completion:(nullable void (^)(BOOL finished))completion;
 @end
+
+@interface UIDragInteraction (TabBar)
+- (void)_immediatelyBeginDragWithTouch:(UITouch *)touch completion:(nullable void (^)(void))completion;
+@end
+
+@interface UIScrollView (TabBar)
+- (void)setTracksImmediatelyWhileDecelerating:(BOOL)tracksImmediatelyWhileDecelerating;
+- (void)_setAutoScrollTouchInsets:(UIEdgeInsets)insets;
+@end
+
+@interface CALayer (TabBar)
+@property(nonatomic) BOOL hitTestsAsOpaque;
+@end
+
+@interface UISpringLoadedInteraction (TabBar)
++ (id<UISpringLoadedInteractionBehavior>)_defaultInteractionBehavior;
++ (id<UISpringLoadedInteractionEffect>)_blinkEffect;
+@end
+
+@interface UIViewController (TabBar)
+- (NSArray<NSValue *> *)_multitaskingDragExclusionRects;
+- (nullable UIViewController *)_childViewControllerForMultitaskingDragExclusionRects;
+- (void)_setNeedsUpdateOfMultitaskingDragExclusionRects;
+@end
+
+@interface UIView (AddressBarGestures)
++ (void)_animateUsingDefaultDampedSpringWithDelay:(NSTimeInterval)delay
+                            initialSpringVelocity:(CGFloat)velocity
+                                          options:(UIViewAnimationOptions)options
+                                       animations:(void (^)(void))animations
+                                       completion:(nullable void (^)(BOOL finished))completion;
++ (void)_modifyAnimationsWithPreferredFrameRateRange:(CAFrameRateRange)range
+                                        updateReason:(uint32_t)updateReason
+                                          animations:(void (^)(void))animations API_AVAILABLE(ios(15.0));
+@end
+
+typedef struct {
+    uint32_t flags;
+    int32_t minimumFrameRate;
+    int32_t maximumFrameRate;
+    int32_t preferredFrameRate;
+} _UIUpdateRequest;
+
+extern void _UIUpdateRequestActivate(_UIUpdateRequest *request, uint32_t reason);
+extern void _UIUpdateRequestDeactivate(_UIUpdateRequest *request, uint32_t reason);
 
 @interface _UIViewControllerTransitionContext
     : NSObject <UIViewControllerContextTransitioning>
 - (id<UIViewControllerTransitionCoordinator>)_transitionCoordinator;
 - (void)_setTransitionIsInFlight:(BOOL)flag;
-@property(nonatomic, assign, setter=_setAnimator:)
+@property(nonatomic, assign, nullable, setter=_setAnimator:)
     id<UIViewControllerAnimatedTransitioning>
         _animator;
 @property(nonatomic, assign, setter=_setContainerView:) UIView *containerView;
-@property(nonatomic, assign, setter=_setInteractor:)
+@property(nonatomic, assign, nullable, setter=_setInteractor:)
     id<UIViewControllerInteractiveTransitioning>
         _interactor;
-@property(nonatomic, copy, setter=_setCompletionHandler:)
+@property(nonatomic, copy, nullable, setter=_setCompletionHandler:)
     void (^_completionHandler)
-        (_UIViewControllerTransitionContext *context, BOOL transitionCompleted);
+        (_UIViewControllerTransitionContext * _Nullable context, BOOL transitionCompleted);
 @end
 
 @interface _UIViewControllerOneToOneTransitionContext
@@ -88,7 +135,7 @@ API_AVAILABLE(ios(15.0))
 
 @interface _UINavigationParallaxTransition
     : NSObject <UIViewControllerAnimatedTransitioning>
-- (nonnull instancetype)initWithCurrentOperation:
+- (instancetype)initWithCurrentOperation:
     (UINavigationControllerOperation)operation;
 @end
 
@@ -96,18 +143,18 @@ API_AVAILABLE(ios(15.0))
 
 @interface _UINavigationInteractiveTransitionBase
     : UIPercentDrivenInteractiveTransition <UIGestureRecognizerDelegate>
-- (nonnull instancetype)
+- (instancetype)
     initWithGestureRecognizerView:(UIView *)gestureRecognizerView
                          animator:
-                             (id<UIViewControllerAnimatedTransitioning>)animator
+                             (nullable id<UIViewControllerAnimatedTransitioning>)animator
                          delegate:
                              (id<_UINavigationInteractiveTransitionBaseDelegate>)
                                  delegate;
-@property(nonatomic, weak) UIPanGestureRecognizer *gestureRecognizer;
+@property(nonatomic, weak, nullable) UIPanGestureRecognizer *gestureRecognizer;
 @property(nonatomic, assign) BOOL shouldReverseTranslation;
 @property(nonatomic, retain)
     _UINavigationParallaxTransition *animationController;
-@property(nonatomic, readonly)
+@property(nonatomic, readonly, nullable)
     UIPanGestureRecognizer *contentSwipeGestureRecognizer API_AVAILABLE(
         ios(26.0));
 - (void)handleNavigationTransition:(UIPanGestureRecognizer *)gestureRecognizer;
@@ -140,6 +187,8 @@ API_AVAILABLE(ios(15.0))
 @end
 
 @interface _UIPortalView : UIView
-- (nonnull instancetype)initWithSourceView:(UIView *)sourceView;
+- (instancetype)initWithSourceView:(UIView *)sourceView;
 @property(nonatomic) BOOL hidesSourceView;
 @end
+
+NS_ASSUME_NONNULL_END
