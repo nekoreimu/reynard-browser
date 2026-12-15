@@ -7,7 +7,7 @@
 
 import UIKit
 
-protocol TabOverviewDataSource: TabListSource {
+protocol TabOverviewDataSource: TabContextMenuDataSource {
     func selectTab(at index: Int, mode: TabMode)
     func closeTab(at index: Int, mode: TabMode)
     func moveTab(from sourceIndex: Int, to destinationIndex: Int, mode: TabMode)
@@ -21,7 +21,6 @@ protocol TabOverviewDelegate: AnyObject {
     func tabOverviewDidRequestNewTab(_ tabOverview: TabOverview)
     func tabOverviewDidRequestDone(_ tabOverview: TabOverview)
     func tabOverviewDidRequestDismiss(_ tabOverview: TabOverview, animated: Bool)
-    func tabOverviewDidRequestClearPendingTabExpansion(_ tabOverview: TabOverview)
 }
 
 protocol TabOverviewPresentationContext: AnyObject {
@@ -47,6 +46,9 @@ final class TabOverview: UIView {
         static let minimumThumbnailScale: CGFloat = 1.5
         static let insertionScale: CGFloat = 30
         static let insertionZOffset: CGFloat = -750
+        static let interactiveInsertionZOffset: CGFloat = -150
+        static let classicInteractiveInsertionZOffset: CGFloat = -500
+        static let swipeSelectionTravel: CGFloat = 1.2
         static let gridCornerRadius: CGFloat = 10
         static let cameraDeceleration: CGFloat = 0.985
         static let releaseDeceleration: CGFloat = 0.99
@@ -152,6 +154,10 @@ final class TabOverview: UIView {
         return presentationState == .presenting || presentationState == .presented
     }
     
+    var coversBrowserChrome: Bool {
+        return isPresented && !isSwipePresenting
+    }
+    
     var isTransitionRunning: Bool {
         return presentationState == .presenting || presentationState == .dismissing || isPresentingInteractively
     }
@@ -181,6 +187,7 @@ final class TabOverview: UIView {
     var displayedItemsNeedUpdate = false
     var updatingAlternateItemPosition = false
     var activeItem: TabOverviewItem?
+    var cachedCurrentItem: TabOverviewItem??
     var itemToActivate: TabOverviewItem?
     var defersItemActivation = false
     var itemActivationTimer: Timer?
@@ -195,9 +202,12 @@ final class TabOverview: UIView {
     var isScrollDragging = false
     var isPresentingInteractively = false
     var isSwipePresenting = false
+    var keepsBrowserChromeUntilDismissal = false
+    var isPreparingPresentation = false
     var toolbarAppearance = ToolbarAppearance.hidden
     var isDismissingWithAddTabAnimation = false
     var lastDecelerationWasInterrupted = false
+    var isShowingContextMenu = false
     var lastPanTranslation = CGPoint.zero
     var lastLayoutBounds = CGRect.zero
     var lastScrollBounds = CGRect.zero
@@ -257,8 +267,13 @@ final class TabOverview: UIView {
         scrollingContainerView.frame = bounds
         reorderingAutoscroller.scrollableRect = bounds
         layOutPrivateModeIntro()
+        
+        guard !isPreparingPresentation else {
+            return
+        }
+        
         UIView.performWithoutAnimation {
-            layOutItems()
+            withCachedCurrentItem(layOutItems)
         }
     }
     
@@ -492,11 +507,26 @@ final class TabOverview: UIView {
     // MARK: - Items
     
     var currentItem: TabOverviewItem? {
+        if let cachedCurrentItem {
+            return cachedCurrentItem
+        }
+        
         guard let dataSource, dataSource.selectedTabMode == mode.tabMode, let selectedTabID = dataSource.selectedTab?.id else {
             return nil
         }
         
         return items.first { $0.tabID == selectedTabID }
+    }
+    
+    func withCachedCurrentItem(_ body: () -> Void) {
+        guard cachedCurrentItem == nil else {
+            body()
+            return
+        }
+        
+        cachedCurrentItem = .some(currentItem)
+        body()
+        cachedCurrentItem = nil
     }
     
     func syncItems() {
@@ -665,7 +695,7 @@ final class TabOverview: UIView {
     }
     
     func selectTab(for item: TabOverviewItem) {
-        guard let position = tabIndex(for: item) else {
+        guard item !== currentItem, let position = tabIndex(for: item) else {
             return
         }
         
@@ -825,6 +855,7 @@ final class TabOverview: UIView {
         addGestureRecognizer(tapGestureRecognizer)
         addInteraction(UIDragInteraction(delegate: self))
         addInteraction(UIDropInteraction(delegate: self))
+        addInteraction(UIContextMenuInteraction(delegate: self))
         reorderingAutoscroller.onScroll = { [weak self] delta in self?.handleAutoscroll(by: delta) }
         updatePanGesture()
         updateTabCloseRecognizer()
