@@ -39,6 +39,15 @@ extension BrowserViewController: TabManagerDelegate {
         homepageOverlayCoordinator.updatePresentation(animated: false)
     }
     
+    func tabManagerDidLoadRestoredFavicons(_ tabManager: TabManager) {
+        tabBar.reloadTabs(animated: false)
+        if tabOverview.isPresented {
+            (tabManager.regularTabs + tabManager.privateTabs).forEach { tabOverview.refreshTab(withID: $0.id) }
+        } else {
+            tabOverview.reloadTabs()
+        }
+    }
+    
     func tabManagerDidTerminateSelectedTab(_ tabManager: TabManager) {
         guard let tab = tabManager.selectedTab else {
             return
@@ -48,17 +57,11 @@ extension BrowserViewController: TabManagerDelegate {
         contentView.updateLoadError(for: tab)
     }
     
-    func tabManager(_ tabManager: TabManager, didFinishLoading session: GeckoSession) {
-        contentView.didFinishLoading(session: session)
-    }
-    
     func tabManager(_ tabManager: TabManager, didSelect tab: Tab, previous previousTab: Tab?) {
         browserChrome.addressBar.clearKeyCommandHint()
-        toolbarController.unlock(for: .pageNavigation)
-        toolbarController.reset()
         
-        if tab.state.loadingState.isLoading {
-            toolbarController.lock(for: .pageNavigation)
+        if previousTab !== tab && tabOverview.presentationState == .hidden {
+            toolbarController.reset()
         }
         
         browserChrome.addressBar.setLoadingProgress(
@@ -148,8 +151,6 @@ extension BrowserViewController: TabManagerDelegate {
             if isSelectedTab {
                 contentView.keyCommandDelegate = self
                 browserChrome.addressBar.clearKeyCommandHint()
-                contentView.resetScrollTracking()
-                toolbarController.reset(preserveManualCollapse: true)
                 contentView.noteHistoryLocationChange(isLoading: tab.state.loadingState.isLoading)
                 refreshAddressBar()
                 browserChrome.updatePageZoomLevel(tab.session.settings.pageZoom.level)
@@ -188,13 +189,7 @@ extension BrowserViewController: TabManagerDelegate {
                 
                 if tab.state.loadingState.isLoading {
                     contentView.updateLoadError(for: tab)
-                    contentView.resetScrollTracking()
-                    toolbarController.lock(for: .pageNavigation)
                 } else {
-                    toolbarController.unlock(for: .pageNavigation)
-                }
-                
-                if !tab.state.loadingState.isLoading {
                     contentView.finishHistoryLoad()
                 }
             }
@@ -229,6 +224,14 @@ extension BrowserViewController: TabManagerDelegate {
             
         case .audio:
             refreshAddressBarAudioButton()
+            
+        case .userGestureLoad:
+            if isSelectedTab {
+                toolbarController.reset(preserveManualCollapse: true)
+            }
+            
+        case .navigationRequest:
+            toolbarController.expand()
         }
     }
     
@@ -327,6 +330,10 @@ extension BrowserViewController: TabThumbnailControllerDelegate {
             displayScale: view.traitCollection.displayScale,
             backgroundColor: isHomepage ? .systemBackground : sessionManager.pageBackgroundColor(for: tab.session)
         )
+    }
+    
+    func tabThumbnailControllerCanCollapseToolbar(_ controller: TabThumbnailController) -> Bool {
+        return toolbarController.canCollapse
     }
     
     func tabThumbnailController(

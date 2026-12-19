@@ -87,6 +87,26 @@ final class HomepageOverlayCoordinator {
         presentHomepage(presentation, animated: animated)
     }
     
+    func preloadHomepage() {
+        guard let delegate,
+              homepageViewController.parent == nil else {
+            return
+        }
+        
+        let presentation = HomepagePresentation(
+            host: .embedded,
+            contentMode: embeddedContentMode(layout: delegate.homepageLayout),
+            showsBackground: true
+        )
+        overlayCoordinator.preloadEmbedded(homepageViewController, for: .homepage) {
+            homepageViewController.setPrivateBrowsing(isPrivateBrowsing)
+            homepageViewController.setContentMode(presentation.contentMode)
+            homepageViewController.setShowsBackground(presentation.showsBackground)
+            homepageViewController.prepareForPresentation(resetNavigation: true)
+            configureOverlay(for: presentation)
+        }
+    }
+    
     func updateVisibleContentInsets() {
         guard let presentation = homepagePresentation,
               presentation.host == .embedded,
@@ -398,6 +418,10 @@ extension HomepageOverlayCoordinator: AddressBarSearchDelegate {
 // MARK: - Homepage Section Delegate
 
 extension HomepageOverlayCoordinator: HomepageSectionDelegate {
+    var homepageShouldDeferLoadingContentUntilKeyboardAnimatesIn: Bool {
+        return !(tabManager.selectedTab.map(isBlankTab) ?? false)
+    }
+    
     func homepageDidRequestOpenURL(_ url: URL, disposition: TabOpenDisposition) {
         overlayCoordinator.clearAddressBarScrollDismissal(for: .homepage)
         browserChrome.addressBar.setEditingState(.inactive)

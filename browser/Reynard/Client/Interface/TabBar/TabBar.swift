@@ -9,7 +9,6 @@ import UIKit
 
 protocol TabBarDataSource: TabContextMenuDataSource, TabBarDropSessionTracking {
     func selectTab(at index: Int, mode: TabMode)
-    func closeTab(at index: Int, mode: TabMode)
     func moveTab(from sourceIndex: Int, to destinationIndex: Int, mode: TabMode)
     func moveTab(withID tabID: UUID, to destinationIndex: Int)
 }
@@ -143,8 +142,8 @@ final class TabBar: UIView {
         contentView.alpha = isHidden ? 0 : 1
     }
     
-    func setCollapseOffset(_ offset: CGFloat) {
-        collapseAlpha = 1 - offset / max(bounds.height, 1)
+    func setCollapseOffset(_ offset: CGFloat, alpha collapseAlpha: CGFloat) {
+        self.collapseAlpha = collapseAlpha
         alpha = collapseAlpha * presentationAlpha
         contentView.transform = CGAffineTransform(translationX: 0, y: -offset)
     }
