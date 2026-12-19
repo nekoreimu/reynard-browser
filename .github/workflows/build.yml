@@ -11,20 +11,38 @@ on:
         description: Build nightly version
         default: false
         type: boolean
+      build_normal_ipa:
+        description: Build normal IPA
+        default: true
+        type: boolean
+      build_trollstore_tipa:
+        description: Build TrollStore TIPA
+        default: true
+        type: boolean
+      build_jailbroken_ipa:
+        description: Build Jailbroken IPA
+        default: true
+        type: boolean
+      disable_lto:
+        description: Disable LTO to fit the 6h limit (smaller/slower binary)
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   gecko-standard-1:
-    name: Build Gecko (1/3)
+    name: Build Gecko standard (1/3)
+    if: ${{ inputs.build_normal_ipa || inputs.build_trollstore_tipa }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: standard
+      disable_lto: ${{ inputs.disable_lto }}
 
   gecko-standard-2:
-    name: Build Gecko (2/3)
+    name: Build Gecko standard (2/3)
     needs: gecko-standard-1
     if: ${{ needs.gecko-standard-1.outputs.checkpoint != '' }}
     uses: ./.github/workflows/build-gecko.yml
@@ -32,9 +50,10 @@ jobs:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: standard
       checkpoint: ${{ needs.gecko-standard-1.outputs.checkpoint }}
+      disable_lto: ${{ inputs.disable_lto }}
 
   gecko-standard-3:
-    name: Build Gecko (3/3)
+    name: Build Gecko standard (3/3)
     needs: gecko-standard-2
     if: ${{ needs.gecko-standard-2.outputs.checkpoint != '' }}
     uses: ./.github/workflows/build-gecko.yml
@@ -42,17 +61,20 @@ jobs:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: standard
       checkpoint: ${{ needs.gecko-standard-2.outputs.checkpoint }}
+      disable_lto: ${{ inputs.disable_lto }}
       final: true
 
   gecko-nojemalloc-1:
-    name: Build Gecko (no jemalloc) (1/3)
+    name: Build Gecko nojemalloc (1/3)
+    if: ${{ inputs.build_jailbroken_ipa }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: nojemalloc
+      disable_lto: ${{ inputs.disable_lto }}
 
   gecko-nojemalloc-2:
-    name: Build Gecko (no jemalloc) (2/3)
+    name: Build Gecko nojemalloc (2/3)
     needs: gecko-nojemalloc-1
     if: ${{ needs.gecko-nojemalloc-1.outputs.checkpoint != '' }}
     uses: ./.github/workflows/build-gecko.yml
@@ -60,9 +82,10 @@ jobs:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: nojemalloc
       checkpoint: ${{ needs.gecko-nojemalloc-1.outputs.checkpoint }}
+      disable_lto: ${{ inputs.disable_lto }}
 
   gecko-nojemalloc-3:
-    name: Build Gecko (no jemalloc) (3/3)
+    name: Build Gecko nojemalloc (3/3)
     needs: gecko-nojemalloc-2
     if: ${{ needs.gecko-nojemalloc-2.outputs.checkpoint != '' }}
     uses: ./.github/workflows/build-gecko.yml
@@ -70,24 +93,31 @@ jobs:
       checkout_ref: ${{ inputs.checkout_ref }}
       variant: nojemalloc
       checkpoint: ${{ needs.gecko-nojemalloc-2.outputs.checkpoint }}
+      disable_lto: ${{ inputs.disable_lto }}
       final: true
 
   app-standard:
-    name: Package Reynard.ipa and Reynard-TrollStore.tipa
+    name: Package standard artifacts
     needs: [gecko-standard-1, gecko-standard-2, gecko-standard-3]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && (inputs.build_normal_ipa || inputs.build_trollstore_tipa) }}
     uses: ./.github/workflows/build-app.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
       nightly: ${{ inputs.nightly }}
       variant: standard
+      build_normal_ipa: ${{ inputs.build_normal_ipa }}
+      build_trollstore_tipa: ${{ inputs.build_trollstore_tipa }}
+      build_jailbroken_ipa: false
 
   app-nojemalloc:
-    name: Package Reynard-Jailbroken.ipa
+    name: Package jailbroken artifact
     needs: [gecko-nojemalloc-1, gecko-nojemalloc-2, gecko-nojemalloc-3]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && inputs.build_jailbroken_ipa }}
     uses: ./.github/workflows/build-app.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
       nightly: ${{ inputs.nightly }}
       variant: nojemalloc
+      build_normal_ipa: false
+      build_trollstore_tipa: false
+      build_jailbroken_ipa: ${{ inputs.build_jailbroken_ipa }}

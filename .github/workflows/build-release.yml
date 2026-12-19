@@ -7,9 +7,25 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag
-        required: true
+        description: Optional existing tag; leave empty to build the current branch commit
+        required: false
+        default: ''
         type: string
+      variant:
+        description: IPA variant to build
+        type: choice
+        default: all
+        required: false
+        options:
+          - all
+          - normal
+          - trollstore
+          - jailbroken
+      disable_lto:
+        description: Disable LTO to fit the 6h limit (smaller/slower binary)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -17,7 +33,7 @@ permissions:
 jobs:
   resolve-tag:
     name: Resolve release tag
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
@@ -38,16 +54,25 @@ jobs:
     name: Build release packages
     needs: resolve-tag
     if: >-
-      ${{ !cancelled() && github.repository_owner == 'minh-ton' &&
-        (github.event_name == 'push' || needs.resolve-tag.result == 'success') }}
+      ${{ !cancelled() && (
+        github.event_name == 'push' ||
+        (github.event_name == 'workflow_dispatch' && (inputs.tag == '' || needs.resolve-tag.result == 'success'))
+      ) }}
     uses: ./.github/workflows/build.yml
     with:
-      checkout_ref: ${{ github.event_name == 'push' && github.sha || needs.resolve-tag.outputs.commit }}
+      checkout_ref: ${{ github.event_name == 'push' && github.sha || (inputs.tag != '' && needs.resolve-tag.outputs.commit) || github.sha }}
+      build_normal_ipa: ${{ github.event_name == 'push' || inputs.variant == 'all' || inputs.variant == 'normal' }}
+      build_trollstore_tipa: ${{ github.event_name == 'push' || inputs.variant == 'all' || inputs.variant == 'trollstore' }}
+      build_jailbroken_ipa: ${{ github.event_name == 'push' || inputs.variant == 'all' || inputs.variant == 'jailbroken' }}
+      disable_lto: ${{ inputs.disable_lto }}
 
   release:
     name: Prepare draft release
     needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && github.repository_owner == 'minh-ton' && (
+        github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+      ) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,7 +91,4 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           draft: true
           fail_on_unmatched_files: true
-          files: |
-            dist/Reynard.ipa
-            dist/Reynard-TrollStore.tipa
-            dist/Reynard-Jailbroken.ipa
+          files: dist/Reynard*

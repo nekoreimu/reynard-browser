@@ -13,6 +13,10 @@ on:
         description: Cache key of the checkpoint to resume from
         default: ''
         type: string
+      disable_lto:
+        description: Disable LTO for the Gecko build
+        default: false
+        type: boolean
       final:
         description: Last stage, which cannot save a checkpoint
         default: false
@@ -51,6 +55,9 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
+
+      - name: Test Gecko checkpoint supervisor
+        run: python3 -m unittest discover -s .github/workflows/scripts -p 'test_build_gecko.py' -v
 
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -120,6 +127,7 @@ jobs:
         env:
           GECKO_RESUME: ${{ inputs.checkpoint != '' }}
           GECKO_FINAL_STAGE: ${{ inputs.final }}
+          GECKO_DISABLE_LTO: ${{ inputs.disable_lto }}
         run: python3 .github/workflows/scripts/build_gecko.py
 
       - name: Archive Gecko checkpoint

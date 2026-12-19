@@ -12,6 +12,15 @@ on:
       variant:
         required: true
         type: string
+      build_normal_ipa:
+        default: true
+        type: boolean
+      build_trollstore_tipa:
+        default: true
+        type: boolean
+      build_jailbroken_ipa:
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -81,17 +90,19 @@ jobs:
         run: ./tools/release/build-app.sh --no-signing ${{ inputs.nightly && '--nightly' || '' }}
 
       - name: Create Reynard.ipa and Reynard-TrollStore.tipa
-        if: ${{ inputs.variant == 'standard' }}
-        run: |
-          ./tools/release/create-ipa.sh
-          ./tools/release/create-ipa.sh --trollstore
+        if: ${{ inputs.variant == 'standard' && inputs.build_normal_ipa }}
+        run: ./tools/release/create-ipa.sh
+
+      - name: Create Reynard-TrollStore.tipa
+        if: ${{ inputs.variant == 'standard' && inputs.build_trollstore_tipa }}
+        run: ./tools/release/create-ipa.sh --trollstore
 
       - name: Create Reynard-Jailbroken.ipa
-        if: ${{ inputs.variant == 'nojemalloc' }}
+        if: ${{ inputs.variant == 'nojemalloc' && inputs.build_jailbroken_ipa }}
         run: ./tools/release/create-ipa.sh --jailbroken
 
       - name: Upload Reynard.ipa
-        if: ${{ inputs.variant == 'standard' }}
+        if: ${{ inputs.variant == 'standard' && inputs.build_normal_ipa }}
         uses: actions/upload-artifact@v4
         with:
           name: Reynard.ipa
@@ -100,7 +111,7 @@ jobs:
           overwrite: true
 
       - name: Upload Reynard-TrollStore.tipa
-        if: ${{ inputs.variant == 'standard' }}
+        if: ${{ inputs.variant == 'standard' && inputs.build_trollstore_tipa }}
         uses: actions/upload-artifact@v4
         with:
           name: Reynard-TrollStore.tipa
@@ -109,7 +120,7 @@ jobs:
           overwrite: true
 
       - name: Upload Reynard-Jailbroken.ipa
-        if: ${{ inputs.variant == 'nojemalloc' }}
+        if: ${{ inputs.variant == 'nojemalloc' && inputs.build_jailbroken_ipa }}
         uses: actions/upload-artifact@v4
         with:
           name: Reynard-Jailbroken.ipa
