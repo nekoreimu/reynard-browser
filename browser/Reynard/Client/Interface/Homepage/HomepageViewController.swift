@@ -8,6 +8,10 @@
 import UIKit
 
 final class HomepageViewController: UINavigationController {
+    private enum UX {
+        static let toolbarNavigationBarSpacing: CGFloat = 8
+    }
+    
     private weak var homepageDelegate: HomepageSectionDelegate?
     private let rootViewController: HomepageRootViewController
     private let bookmarkStore: BookmarkStore
@@ -15,6 +19,25 @@ final class HomepageViewController: UINavigationController {
     private(set) var contentMode: HomepageContentMode = .embeddedNarrow
     private var visibleContentInsets: UIEdgeInsets = .zero
     private var showsBackground = false
+    
+    private static let backgroundColor = UIColor { traitCollection in
+        if traitCollection.userInterfaceStyle == .dark {
+            return UIColor(red: 18 / 255, green: 18 / 255, blue: 20 / 255, alpha: 1)
+        }
+        return UIColor(red: 248 / 255, green: 248 / 255, blue: 251 / 255, alpha: 1)
+    }
+    
+    private let wallpaperImageView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        return imageView
+    }()
+    
+    private var usesVibrantAppearance: Bool {
+        return wallpaperImageView.image != nil
+    }
     
     // MARK: - Lifecycle
     
@@ -48,6 +71,12 @@ final class HomepageViewController: UINavigationController {
     override func viewDidLoad() {
         super.viewDidLoad()
         configureAppearance()
+        configureWallpaper()
+    }
+    
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateAdditionalSafeAreaInsets()
     }
     
     override func setViewControllers(_ viewControllers: [UIViewController], animated: Bool) {
@@ -57,6 +86,7 @@ final class HomepageViewController: UINavigationController {
                 return
             }
             viewController.setVisibleContentInsets(visibleContentInsets)
+            viewController.setUsesVibrantAppearance(usesVibrantAppearance)
         }
     }
     
@@ -69,6 +99,7 @@ final class HomepageViewController: UINavigationController {
         }
         if isViewLoaded {
             updateNavigationBarAppearance()
+            updateWallpaper()
         }
     }
     
@@ -83,6 +114,9 @@ final class HomepageViewController: UINavigationController {
         }
         
         self.visibleContentInsets = visibleContentInsets
+        if isViewLoaded {
+            updateAdditionalSafeAreaInsets()
+        }
         viewControllers.forEach { viewController in
             (viewController as? HomepageRootViewController)?.setVisibleContentInsets(visibleContentInsets)
         }
@@ -118,6 +152,7 @@ final class HomepageViewController: UINavigationController {
         )
         viewController.setContentMode(contentMode)
         viewController.setVisibleContentInsets(visibleContentInsets)
+        viewController.setUsesVibrantAppearance(usesVibrantAppearance)
         setNavigationBarHidden(false, animated: false)
         pushViewController(viewController, animated: true)
     }
@@ -132,6 +167,19 @@ final class HomepageViewController: UINavigationController {
         setNavigationBarHidden(true, animated: false)
     }
     
+    private func configureWallpaper() {
+        wallpaperImageView.frame = view.bounds
+        view.insertSubview(wallpaperImageView, at: 0)
+        updateWallpaper()
+        
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(updateWallpaper),
+            name: .homepageSettingsDidChange,
+            object: nil
+        )
+    }
+    
     private func updateNavigationBarAppearance() {
         let foregroundColor = HomepageWallpaper.foregroundColor(for: contentMode)
         let appearance = UINavigationBarAppearance()
@@ -143,8 +191,33 @@ final class HomepageViewController: UINavigationController {
         navigationBar.tintColor = foregroundColor
     }
     
+    private func updateAdditionalSafeAreaInsets() {
+        guard let parentView = parent?.view else {
+            return
+        }
+        
+        let parentSafeAreaFrame = parentView.convert(parentView.safeAreaLayoutGuide.layoutFrame, to: view)
+        let systemTopInset = max(0, parentSafeAreaFrame.minY - view.bounds.minY)
+        let toolbarOverlap = visibleContentInsets.top - systemTopInset
+        let additionalTopInset = toolbarOverlap > 0 ? toolbarOverlap + UX.toolbarNavigationBarSpacing : 0
+        guard additionalSafeAreaInsets.top != additionalTopInset else {
+            return
+        }
+        
+        additionalSafeAreaInsets.top = additionalTopInset
+    }
+    
     private func updateBackgroundColor() {
-        view.backgroundColor = showsBackground ? .systemBackground : .clear
+        view.backgroundColor = showsBackground ? Self.backgroundColor : .clear
+    }
+    
+    @objc private func updateWallpaper() {
+        let showsWallpaper = Prefs.HomepageSettings.showsWallpaper && !contentMode.isDetached
+        wallpaperImageView.image = showsWallpaper ? HomepageWallpaper.image : nil
+        
+        viewControllers.forEach { viewController in
+            (viewController as? HomepageRootViewController)?.setUsesVibrantAppearance(usesVibrantAppearance)
+        }
     }
 }
 

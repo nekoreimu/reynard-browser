@@ -52,6 +52,7 @@ struct BookmarkFolderSnapshot: Hashable {
 
 final class BookmarkStore {
     static let shared = BookmarkStore()
+    static let changedFolderGUIDsUserInfoKey = "ChangedFolderGUIDs"
     
     private enum Constants {
         static let databaseName = "Bookmarks"
@@ -66,11 +67,7 @@ final class BookmarkStore {
     private static let defaultFavoriteBookmarks: [(title: String, urlString: String)] = [
         ("Apple", "https://www.apple.com/"),
         ("Google", "https://www.google.com/"),
-        ("Facebook", "https://facebook.com/"),
-        ("Reddit", "https://www.reddit.com/"),
-        ("YouTube", "https://youtube.com/"),
-        ("GitHub", "https://github.com/"),
-        ("ChatGPT", "https://chatgpt.com/")
+        ("YouTube", "https://youtube.com/")
     ]
     
     private struct StorageURLs {
@@ -287,7 +284,7 @@ final class BookmarkStore {
             }
             
             let snapshot = bookmarkSnapshotLocked(guid: guid)
-            postDidChange()
+            postDidChange(changedFolderGUIDs: [parent.guid])
             return snapshot
         }
     }
@@ -338,7 +335,7 @@ final class BookmarkStore {
             }
             
             let snapshot = bookmarkSnapshotLocked(guid: guid)
-            postDidChange()
+            postDidChange(changedFolderGUIDs: Set([currentPlacement?.parentGUID, parent.guid].compactMap { $0 }))
             return snapshot
         }
     }
@@ -393,7 +390,7 @@ final class BookmarkStore {
                 return false
             }
             
-            postDidChange()
+            postDidChange(changedFolderGUIDs: [resolvedFolderGUID])
             return true
         }
     }
@@ -439,7 +436,7 @@ final class BookmarkStore {
             }
             
             let snapshot = folderSnapshotLocked(guid: guid)
-            postDidChange()
+            postDidChange(changedFolderGUIDs: [parent.guid])
             return snapshot
         }
     }
@@ -1254,7 +1251,7 @@ final class BookmarkStore {
             return false
         }
         
-        postDidChange()
+        postDidChange(changedFolderGUIDs: placement.map { [$0.parentGUID] })
         return true
     }
     
@@ -1621,9 +1618,10 @@ final class BookmarkStore {
         return UUID().uuidString.lowercased()
     }
     
-    private func postDidChange() {
+    private func postDidChange(changedFolderGUIDs: Set<String>?) {
+        let userInfo = changedFolderGUIDs.map { [Self.changedFolderGUIDsUserInfoKey: $0] }
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .bookmarkStoreDidChange, object: self)
+            NotificationCenter.default.post(name: .bookmarkStoreDidChange, object: self, userInfo: userInfo)
         }
     }
 }
