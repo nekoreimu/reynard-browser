@@ -56,16 +56,18 @@ typedef NS_ERROR_ENUM(ErrorDomain, ErrorCode){
     UniqueChipIDInvalid = -20,
     ModernDDIMountFailed = -21,
     
-    // Runtime connectivity monitoring
-    EndpointConnectivityLost = -22,
-    
     // RPPairing tunnel
-    TunnelCreateFailed = -23,
+    TunnelCreateFailed = -22,
     
     // TrollStore ptrace attach path
-    TSPtraceHelperMissing = -24,
-    TSPtraceHelperAttachFailed = -25,
-    TSPtraceHelperTerminated = -26,
+    TSPtraceHelperMissing = -23,
+    TSPtraceHelperAttachFailed = -24,
+    TSPtraceHelperTerminated = -25,
+    
+    // Lockdown tunnel
+    LocalPortConnectFailed = -26,
+    LockdownServiceStartFailed = -27,
+    LockdownTunnelCreateFailed = -28,
 };
 
 NSString *ErrorDescription(ErrorCode code);

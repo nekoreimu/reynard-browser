@@ -16,6 +16,7 @@ extension Notification.Name {
     static let newTabDisplayOptionDidChange = Notification.Name("Browsing.NewTabDisplayOptionDidChange")
     static let homepageSettingsDidChange = Notification.Name("Homepage.SettingsDidChange")
     static let appUpdateAvailable = Notification.Name("Settings.AppUpdateAvailable")
+    static let appVersionUnsupported = Notification.Name("Settings.AppVersionUnsupported")
     static let bookmarkStoreDidChange = Notification.Name("BookmarkStore.DidChange")
     static let downloadStoreDidChange = Notification.Name("DownloadStore.DidChange")
     static let downloadStoreDidStartDownload = Notification.Name("DownloadStore.DidStartDownload")
@@ -28,6 +29,5 @@ extension Notification.Name {
     static let engineViewDidShow = Notification.Name("GeckoView.DidShow")
     static let geckoRuntimeChildProcessDidStart = Notification.Name("GeckoRuntime.ChildProcessDidStart")
     static let selectionSystemUIDidDismiss = Notification.Name("Selection.SystemUIDidDismiss")
-    static let jitEndpointMonitorDidFail = Notification.Name("JIT.EndpointMonitorDidFail")
     static let jitlessModeDidActivate = Notification.Name("JITless.ModeDidActivate")
 }

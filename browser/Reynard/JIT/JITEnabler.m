@@ -21,20 +21,12 @@
 @property(nonatomic, copy) NSString *jitHelper;
 
 - (DeviceProvider *)getProvider:(NSError **)error;
+- (void)discardProvider:(DeviceProvider *)provider;
 - (void)resolveJITHelper;
 
 @end
 
 @implementation JITEnabler
-
-+ (JITEnabler *)shared {
-    static JITEnabler *sharedEnabler = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        sharedEnabler = [[self alloc] init];
-    });
-    return sharedEnabler;
-}
 
 - (instancetype)init {
     self = [super init];
@@ -131,7 +123,18 @@
         DebugSession session = {0};
         IdeviceFfiError *ffiError = NULL;
         
-        if (!connectDebugSession(provider, &session, @"10.7.0.1", error)) return NO;
+        BOOL connected = connectDebugSession(provider, &session, NULL);
+        if (!connected) {
+            [self discardProvider:provider];
+            releaseDeviceProvider(provider);
+            
+            provider = [self getProvider:error];
+            if (!provider) return NO;
+            connected = connectDebugSession(provider, &session, error);
+        }
+        
+        releaseDeviceProvider(provider);
+        if (!connected) return NO;
         
         ProcessControlHandle *processControl = NULL;
         ffiError = process_control_new(session.remoteServer, &processControl);
@@ -164,8 +167,6 @@
         logger([NSString stringWithFormat:@"Attach response for pid %d: %@", pid, attachResponse.length > 0 ? @"<stop packet>" : @"<no response>"]);
         
         if (hasTXMSupport) {
-            registerJITEndpointForPID(pid, @"10.7.0.1", 49152);
-            
             DebugSession *persistentSession = malloc(sizeof(*persistentSession));
             if (!persistentSession) {
                 freeDebugSession(&session);
@@ -174,10 +175,6 @@
             }
             
             *persistentSession = session;
-            session.adapter = NULL;
-            session.handshake = NULL;
-            session.remoteServer = NULL;
-            session.debugProxy = NULL;
             
             // TXM iOS 26+ workaround
             dispatch_async(debugServiceQueue(), ^{
@@ -198,11 +195,10 @@
 }
 
 - (void)prewarm {
-    [self getProvider:NULL];
+    releaseDeviceProvider([self getProvider:NULL]);
 }
 
 - (void)detachAllJITSessions {
-    resetJITEndpointMonitor();
     dispatch_sync(debugSessionStateQueue(), ^{
         NSMutableSet<NSNumber *> *active = activeDebugSessionPIDs();
         NSMutableSet<NSNumber *> *detachRequested = detachRequestedDebugSessionPIDs();
@@ -216,7 +212,9 @@
     
     dispatch_sync(self.providerQueue, ^{
         if (!self.sharedProvider) {
-            self.sharedProvider = createDeviceProvider(pairingFilePath(), @"10.7.0.1", &providerError);
+            self.sharedProvider = self.usesLoopbackVPN
+            ? createDeviceProvider(pairingFilePath(), @"10.7.0.1", &providerError)
+            : createLockdownDeviceProvider(pairingFilePath(), &providerError);
             self.didEnsureDDIMounted = NO;
         }
         
@@ -229,18 +227,23 @@
         }
         
         provider = self.sharedProvider;
+        if (provider) retainDeviceProvider(provider);
     });
     
     if (!provider && error) *error = providerError;
     return provider;
 }
 
+- (void)discardProvider:(DeviceProvider *)provider {
+    dispatch_sync(self.providerQueue, ^{
+        if (self.sharedProvider != provider) return;
+        self.sharedProvider = NULL;
+        releaseDeviceProvider(provider);
+    });
+}
+
 - (void)dealloc {
-    resetJITEndpointMonitor();
-    if (_sharedProvider) {
-        freeDeviceProvider(_sharedProvider);
-        _sharedProvider = NULL;
-    }
+    releaseDeviceProvider(_sharedProvider);
 }
 
 @end

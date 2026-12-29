@@ -55,8 +55,6 @@ NSString *ErrorDescription(ErrorCode code) {
             return @"UniqueChipID value is invalid.";
         case ModernDDIMountFailed:
             return @"Failed to mount Developer Disk Image.";
-        case EndpointConnectivityLost:
-            return @"Lost TCP connectivity to the JIT debug endpoint.";
         case TunnelCreateFailed:
             return @"Failed to create RPPairing tunnel.";
         case TSPtraceHelperMissing:
@@ -65,6 +63,12 @@ NSString *ErrorDescription(ErrorCode code) {
             return @"ptrace_jit failed to attach to the child process.";
         case TSPtraceHelperTerminated:
             return @"ptrace_jit terminated before it could attach to the child process.";
+        case LocalPortConnectFailed:
+            return @"Failed to connect to the device over its local address.";
+        case LockdownServiceStartFailed:
+            return @"Failed to start service through lockdownd.";
+        case LockdownTunnelCreateFailed:
+            return @"Failed to create lockdown tunnel.";
     }
     
     return @"Unknown error.";
@@ -82,7 +86,6 @@ ErrorGroup ErrorGroupForCode(ErrorCode code) {
         case DDIMountPathResolveFailed:
         case DDIFileReadFailed:
         case ImageMounterConnectFailed:
-        case EndpointConnectivityLost:
             return ErrorGroupSharedSetup;
         case LockdowndConnectFailed:
         case ProcessControlCreateFailed:
@@ -94,6 +97,9 @@ ErrorGroup ErrorGroupForCode(ErrorCode code) {
         case UniqueChipIDInvalid:
         case ModernDDIMountFailed:
         case TunnelCreateFailed:
+        case LocalPortConnectFailed:
+        case LockdownServiceStartFailed:
+        case LockdownTunnelCreateFailed:
             return ErrorGroupModernPath;
         case TSPtraceHelperMissing:
         case TSPtraceHelperAttachFailed:
