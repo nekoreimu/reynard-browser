@@ -24,6 +24,8 @@ on:
     outputs:
       checkpoint:
         value: ${{ jobs.gecko.outputs.checkpoint }}
+      dist:
+        value: ${{ jobs.gecko.outputs.dist }}
 
 permissions:
   contents: read
@@ -37,6 +39,7 @@ jobs:
         shell: bash
     outputs:
       checkpoint: ${{ steps.checkpoint.outputs.key }}
+      dist: ${{ steps.dist.outputs.ready }}
     env:
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_GHA_VERSION: ${{ inputs.variant }}
@@ -163,8 +166,14 @@ jobs:
             engine/firefox/toolkit/mozapps/extensions/default-theme
 
       - name: Save Gecko dist
+        id: save-dist
         if: ${{ steps.compile.outputs.timed_out != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/gecko-dist.tar
           key: gecko-dist-${{ github.run_id }}-${{ inputs.variant }}
+
+      - name: Mark Gecko dist ready
+        id: dist
+        if: ${{ steps.compile.outputs.timed_out != 'true' }}
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"

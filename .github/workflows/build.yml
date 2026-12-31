@@ -99,7 +99,11 @@ jobs:
   app-standard:
     name: Package standard artifacts
     needs: [gecko-standard-1, gecko-standard-2, gecko-standard-3]
-    if: ${{ !cancelled() && !failure() && (inputs.build_normal_ipa || inputs.build_trollstore_tipa) }}
+    if: >-
+      ${{ !cancelled() && (inputs.build_normal_ipa || inputs.build_trollstore_tipa) &&
+        (needs.gecko-standard-1.outputs.dist == 'true' ||
+         needs.gecko-standard-2.outputs.dist == 'true' ||
+         needs.gecko-standard-3.outputs.dist == 'true') }}
     uses: ./.github/workflows/build-app.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
@@ -112,7 +116,11 @@ jobs:
   app-nojemalloc:
     name: Package jailbroken artifact
     needs: [gecko-nojemalloc-1, gecko-nojemalloc-2, gecko-nojemalloc-3]
-    if: ${{ !cancelled() && !failure() && inputs.build_jailbroken_ipa }}
+    if: >-
+      ${{ !cancelled() && inputs.build_jailbroken_ipa &&
+        (needs.gecko-nojemalloc-1.outputs.dist == 'true' ||
+         needs.gecko-nojemalloc-2.outputs.dist == 'true' ||
+         needs.gecko-nojemalloc-3.outputs.dist == 'true') }}
     uses: ./.github/workflows/build-app.yml
     with:
       checkout_ref: ${{ inputs.checkout_ref }}
